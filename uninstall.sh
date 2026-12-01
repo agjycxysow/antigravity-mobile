@@ -47,10 +47,21 @@ import path from 'node:path';
 import os from 'node:os';
 const dir=path.resolve(process.argv[2]);
 if (dir===path.parse(dir).root || dir===os.homedir() || fs.lstatSync(dir).isSymbolicLink()) throw new Error('Invalid runtime directory');
-const owned=/^(?:listen\.json|secrets\.json|pairing|server\.log|claim-[a-f0-9]{64})$/;
+const owned=/^(?:sessions-cache\.json|push\.json|server\.pid|listen\.json|secrets\.json|pairing|server\.log|claim-[a-f0-9]{64})$/;
 const entries=fs.readdirSync(dir,{withFileTypes:true});
-if(entries.some(e=>!e.isFile()||!owned.test(e.name))) throw new Error('Directory contains unrelated files');
-for(const e of entries) fs.unlinkSync(path.join(dir,e.name));
+const files=[];
+for (const entry of entries) {
+  const file=path.join(dir,entry.name);
+  if (entry.isFile() && owned.test(entry.name)) files.push(file);
+  else if (entry.isDirectory() && entry.name==='btw') {
+    for (const side of fs.readdirSync(file,{withFileTypes:true})) {
+      if (!side.isFile() || !/^[\w-]+\.json$/.test(side.name)) throw new Error('Directory contains unrelated files');
+      files.push(path.join(file,side.name));
+    }
+  } else throw new Error('Directory contains unrelated files');
+}
+for (const file of files) fs.unlinkSync(file);
+if (entries.some(e=>e.name==='btw')) fs.rmdirSync(path.join(dir,'btw'));
 fs.rmdirSync(dir);
 NODE
 fi

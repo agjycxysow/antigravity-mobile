@@ -1,8 +1,8 @@
-const cacheName = 'agy-mobile-shell-v0.1.0-3';
+const cacheName = 'agy-mobile-shell-__SW_CACHE_VERSION__';
 const shell = ['/', '/app.js', '/app.css', '/icon.svg', '/manifest.json'];
 self.addEventListener('install', event => event.waitUntil((async () => {
   const cache = await caches.open(cacheName);
-  await cache.addAll(shell);
+  await cache.addAll(shell.map(url => new Request(url, { cache: 'reload' })));
   await self.skipWaiting();
 })()));
 self.addEventListener('activate', event => event.waitUntil((async () => {
@@ -12,5 +12,16 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin || url.search || !shell.includes(url.pathname)) return;
-  event.respondWith(caches.open(cacheName).then(async cache => (await cache.match(url.pathname)) || fetch(event.request)));
+  event.respondWith((async () => {
+    const cache = await caches.open(cacheName);
+    let response;
+    try { response = await fetch(event.request, { cache: 'no-cache' }); }
+    catch (err) {
+      const cached = await cache.match(url.pathname);
+      if (cached) return cached;
+      throw err;
+    }
+    if (response.ok) await cache.put(url.pathname, response.clone());
+    return response;
+  })());
 });

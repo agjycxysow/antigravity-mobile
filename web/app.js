@@ -3,9 +3,14 @@ const $ = id => document.getElementById(id);
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 function inline(text) {
-  const token = /(`[^`\n]+`|\*\*(?:[^`*\n]|`[^`\n]+`)+\*\*|\*[^*\n]+\*|\[[^\]\n]+\]\((?:https?:\/\/[^\s)]+|file:\/\/(?:[^()\n]|\([^()\n]*\))+)\))/gi;
+  const token = /(!\[[^\]\n]*\]\([^\s)]+\)|`[^`\n]+`|\*\*(?:[^`*\n]|`[^`\n]+`)+\*\*|\*[^*\n]+\*|\[[^\]\n]+\]\((?:https?:\/\/[^\s)]+|file:\/\/(?:[^()\n]|\([^()\n]*\))+)\))/gi;
   return text.split(token).map((s, i) => {
     if (!(i % 2)) return escapeHtml(s);
+    if (s.startsWith('![')) {
+      const split = s.indexOf('](');
+      const url = s.slice(split + 2, -1);
+      return safeImage(url) ? '<img loading="lazy" alt="' + escapeHtml(s.slice(2, split)) + '" src="' + escapeHtml(url) + '">' : escapeHtml(s);
+    }
     if (s.startsWith('`')) return '<code>' + escapeHtml(s.slice(1, -1)) + '</code>';
     if (s.startsWith('**')) return '<strong>' + inline(s.slice(2, -2)) + '</strong>';
     if (s.startsWith('*')) return '<em>' + escapeHtml(s.slice(1, -1)) + '</em>';
@@ -16,34 +21,124 @@ function inline(text) {
     return '<a target="_blank" rel="noreferrer" href="' + escapeHtml(href) + '">' + escapeHtml(label) + '</a>';
   }).join('');
 }
-function markdown(input) {
-  const lines = String(input ?? '').split(/\r?\n/);
-  const out = [];
-  const cells = s => s.trim().replace(/^\||\|$/g, '').split('|');
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+const sessionImage = /^\/api\/session\/[\w-]+\/(?:artifact|upload)\/[^/\\?#\s]+$/;
+function safeImage(url) {
+  if (!sessionImage.test(url)) return false;
+  try { return !/[/%\\\x00-\x1f]/.test(decodeURIComponent(url.split('/').pop())) && !/\/\.{1,2}$/.test(decodeURIComponent(url)); }
+  catch { return false; }
+}
+
+const listItem = /^(\s*)([-*]|\d+\.) (.*)$/;
+function parseBlocks(input, offset = 0) {
+  const lines = input.slice(offset).split('\n');
+  const blocks = [];
+  for (let i = 0; i < lines.length;) {
+    const start = i;
+    const line = lines[i++].replace(/\r$/, '');
+    let kind = 'paragraph';
     if (/^\s*```/.test(line)) {
-      const block = [];
-      while (++i < lines.length && !/^\s*```/.test(lines[i])) block.push(lines[i]);
-      out.push('<div><button class="copy">Copy</button><pre><code>' + escapeHtml(block.join('\n')) + '</code></pre></div>');
-    } else if (/^#{1,6} /.test(line)) {
-      const level = line.startsWith('##') ? 'h3' : 'h2';
-      out.push('<' + level + '>' + inline(line.replace(/^#+ /, '')) + '</' + level + '>');
-    } else if (line.includes('|') && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1] || '')) {
-      const row = (s, tag) => '<tr>' + cells(s).map(c => '<' + tag + '>' + inline(c.trim()) + '</' + tag + '>').join('') + '</tr>';
-      let table = row(line, 'th');
+      kind = 'code';
+      while (i < lines.length && !/^\s*```/.test(lines[i])) i++;
+      if (i < lines.length) i++;
+    } else if (/^#{1,6} /.test(line)) kind = 'heading';
+    else if (line.includes('|') && /^\s*\|?\s*:?-{3,}/.test(lines[i] || '')) {
+      kind = 'table';
       i++;
-      while (lines[i + 1]?.includes('|')) table += row(lines[++i], 'td');
-      out.push('<div class="table"><table>' + table + '</table></div>');
-    } else if (/^\s*(?:[-*]|\d+\.) /.test(line)) {
-      const list = /^\s*\d/.test(line) ? 'ol' : 'ul';
-      const item = list === 'ol' ? /^\s*\d+\. / : /^\s*[-*] /;
-      let items = '<li>' + inline(line.replace(item, '')) + '</li>';
-      while (item.test(lines[i + 1] || '')) items += '<li>' + inline(lines[++i].replace(item, '')) + '</li>';
-      out.push('<' + list + '>' + items + '</' + list + '>');
-    } else if (line) out.push('<p>' + inline(line) + '</p>');
+      while (i < lines.length && lines[i].includes('|')) i++;
+    } else if (listItem.test(line)) {
+      kind = 'list';
+      const root = listItem.exec(line);
+      while (i < lines.length) {
+        const item = listItem.exec(lines[i].replace(/\r$/, ''));
+        if (!item || item[1].length < root[1].length ||
+            (item[1].length === root[1].length && /\d/.test(item[2]) !== /\d/.test(root[2]))) break;
+        i++;
+      }
+    } else if (/^>/.test(line)) {
+      kind = 'quote';
+      while (i < lines.length && /^>/.test(lines[i])) i++;
+    }
+    const raw = lines.slice(start, i).join('\n');
+    if (line) blocks.push({ kind, raw, offset });
+    offset += raw.length + 1;
   }
-  return out.join('');
+  return blocks;
+}
+
+function highlight(code) {
+  const tokens = /\/\/[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)|#[^\r\n]*|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\b(?:async|await|break|case|class|const|continue|def|else|export|false|for|from|function|if|import|let|new|null|return|true|var|while)\b|\b\d+(?:\.\d+)?\b/g;
+  let html = '', end = 0;
+  for (const match of code.matchAll(tokens)) {
+    const value = match[0];
+    const style = /^[#/]/.test(value) ? 'com' : /^["']/.test(value) ? 'str' : /^\d/.test(value) ? 'num' : 'kw';
+    html += escapeHtml(code.slice(end, match.index)) + '<span class="tok-' + style + '">' + escapeHtml(value) + '</span>';
+    end = match.index + value.length;
+  }
+  return html + escapeHtml(code.slice(end));
+}
+
+function renderList(lines) {
+  const stack = [];
+  let html = '';
+  for (const line of lines) {
+    const [, spaces, marker, text] = listItem.exec(line);
+    const indent = spaces.replace(/\t/g, '    ').length;
+    const tag = /\d/.test(marker) ? 'ol' : 'ul';
+    while (stack.length && (indent < stack.at(-1).indent ||
+      (indent === stack.at(-1).indent && tag !== stack.at(-1).tag))) html += '</li></' + stack.pop().tag + '>';
+    if (!stack.length || indent > stack.at(-1).indent) {
+      stack.push({ indent, tag });
+      html += '<' + tag + '>';
+    } else html += '</li>';
+    html += '<li>' + inline(text);
+  }
+  while (stack.length) html += '</li></' + stack.pop().tag + '>';
+  return html;
+}
+
+function renderBlock({ kind, raw }) {
+  const lines = raw.replace(/\r$/, '').split(/\r?\n/);
+  if (kind === 'code') {
+    const code = raw.replace(/^[^\n]*(?:\n|$)/, '').replace(/(?:^|\r?\n)[ \t]*```[^\n]*$/, '');
+    // Character references preserve carriage returns through the HTML parser.
+    return '<div><button class="copy">Copy</button><pre><code>' + highlight(code).replace(/\r/g, '&#13;') + '</code></pre></div>';
+  }
+  if (kind === 'heading') {
+    const level = raw.startsWith('##') ? 'h3' : 'h2';
+    return '<' + level + '>' + inline(lines[0].replace(/^#+ /, '')) + '</' + level + '>';
+  }
+  if (kind === 'table') {
+    const row = (s, tag) => '<tr>' + s.trim().replace(/^\||\|$/g, '').split('|').map(c =>
+      '<' + tag + '>' + inline(c.trim()) + '</' + tag + '>').join('') + '</tr>';
+    return '<div class="table"><table>' + row(lines[0], 'th') + lines.slice(2).map(s => row(s, 'td')).join('') + '</table></div>';
+  }
+  if (kind === 'list') return renderList(lines);
+  if (kind === 'quote') return '<blockquote>' + lines.map(line => inline(line.replace(/^> ?/, ''))).join('<br>') + '</blockquote>';
+  return '<p>' + inline(raw.replace(/\r$/, '')) + '</p>';
+}
+function markdown(input) { return parseBlocks(String(input ?? '')).map(renderBlock).join(''); }
+
+const proseCache = new WeakMap();
+function patchProse(container, text) {
+  const previous = proseCache.get(container);
+  if (previous?.text === text) return;
+  const old = previous?.blocks || [];
+  const append = previous && text.startsWith(previous.text);
+  let start = append ? Math.max(0, old.length - 1) : 0;
+  // A streamed table delimiter can turn the preceding paragraph into its header.
+  if (start && old[start - 1].kind === 'paragraph' && old[start - 1].raw.includes('|') &&
+      /^[ :|-]+$/.test(old[start].raw) && /^\s*\|?\s*:?-{3,}/.test(text.slice(old[start].offset))) start--;
+  const blocks = old.slice(0, start).concat(parseBlocks(text, append ? old[start]?.offset || 0 : 0));
+  for (let i = start; i < blocks.length; i++) {
+    if (old[i]?.raw === blocks[i].raw && old[i].kind === blocks[i].kind) continue;
+    const template = document.createElement('template');
+    template.innerHTML = renderBlock(blocks[i]);
+    const element = template.content.firstElementChild;
+    if (container.children[i]) container.children[i].replaceWith(element);
+    else container.append(element);
+  }
+  while (container.children.length > blocks.length) container.lastElementChild.remove();
+  proseCache.set(container, { text, blocks });
 }
 
 const isWork = message => message.kind === 'tool' || message.kind === 'thought';
@@ -68,13 +163,14 @@ let tab = 'chat', stream, generation = 0, sheetGeneration = 0;
 let connectionState = 'connecting', reconnects = 0, lastEventAt = 0, lastCursor = '';
 let retryTimer, retryDelay = 500, needsSnapshot = true;
 const hook = window.__AGY_MOBILE_APP__ = {
-  version: '0.1.0', ready: false, coldStartMs: null,
+  version: '0.3.0', ready: false, coldStartMs: null,
   getState: () => structuredClone({ ...state, tab }), setTab, openArtifact,
   getDiagnostics: () => ({ version: hook.version, ready: hook.ready, coldStartMs: hook.coldStartMs,
     connected: connectionState === 'connected', connectionState, reconnects, lastEventAt, sessionId: state.active?.sessionId, secureContext: window.isSecureContext }),
 };
 function notify(message = '') { $('notice').textContent = message; $('notice').hidden = !message; }
 const descriptions = {
+  invalid_image: 'Choose a PNG, JPEG, WebP, or GIF image.', attachment_too_large: 'Choose an image up to 4 MB.',
   pairing_required: 'Open this page with the pairing link shown by agy-mobile.', invalid_option: 'This approval option is no longer valid.',
   desktop_busy: 'Desktop is actively writing; switched to read-only follow mode.', turn_busy: 'Wait for the current response to finish.',
   gateway_error: 'Gateway request failed. Refresh or run agy-mobile doctor.', permission_expired: 'This permission request has expired.',
@@ -93,17 +189,17 @@ const empty = text => '<p class="empty">' + text + '</p>';
 // Each ACP index points to its rendered row. Consecutive work items share one
 // details element, including updates to an older toolCallId.
 const rowIndexes = { main: [], btw: [] };
-function workItem(message, old) {
+function workItem(message, old, scope) {
   if (message.kind === 'thought') {
     const el = old || document.createElement('div');
     el.className = 'prose';
-    el.innerHTML = markdown(message.text);
+    patchProse(el, message.text);
     return el;
   }
   const args = message.rawInput ?? message.args;
   const icon = { completed: '✓', failed: '×', cancelled: '−' }[message.status] || '⋯';
   const label = icon + ' ' + (message.title || message.name || 'Tool');
-  if (args == null) {
+  if (args == null && !message.argsTruncated) {
     const el = old?.tagName === 'P' ? old : document.createElement('p');
     el.className = 'tool-title';
     el.textContent = label;
@@ -115,13 +211,35 @@ function workItem(message, old) {
     el.innerHTML = '<summary><span class="tool-title"></span></summary><pre></pre>';
   }
   el.querySelector('span').textContent = label;
-  el.lastChild.textContent = JSON.stringify(args, null, 2);
+  if (el.toolMessage !== message) {
+    el.toolMessage = message;
+    el.lastChild.textContent = message.argsTruncated ? message.argsPreview + '…' : JSON.stringify(args, null, 2);
+    el.ontoggle = null;
+    if (message.argsTruncated) {
+      const url = route('tool/' + encodeURIComponent(message.toolCallId)) + '?scope=' + scope;
+      let loading = false;
+      const expand = async () => {
+        if (!el.open || loading) return;
+        loading = true;
+        try {
+          const full = await api(url);
+          if (el.toolMessage === message) {
+            el.lastChild.textContent = JSON.stringify(full.args, null, 2);
+            el.ontoggle = null;
+          }
+        } catch (err) { if (el.isConnected) report(err); }
+        finally { loading = false; }
+      };
+      el.ontoggle = expand;
+      if (el.open) expand();
+    }
+  }
   return el;
 }
 function updateWorkBody(group, messages, index) {
   const body = group.node.lastChild;
   const old = body.children[index - group.start];
-  const item = workItem(messages[index], old);
+  const item = workItem(messages[index], old, group.scope);
   if (!old) body.append(item);
   else if (old !== item) old.replaceWith(item);
 }
@@ -147,7 +265,7 @@ function renderMessage(side, index, initial = false) {
         const node = document.createElement('details');
         node.className = 'work-group';
         node.innerHTML = '<summary><span class="work-label"></span></summary><div class="work-body"></div>';
-        row = { node, work: true, start: index, end: index };
+        row = { node, scope: side ? 'btw' : 'main', work: true, start: index, end: index };
         node.addEventListener('toggle', () => {
           if (node.open) for (let i = row.start; i <= row.end; i++) updateWorkBody(row, store.messages, i);
         });
@@ -163,25 +281,59 @@ function renderMessage(side, index, initial = false) {
   if (row.work) {
     if (!initial || !isWork(store.messages[index + 1] || {})) updateSummary(row, store);
     if (row.node.open) updateWorkBody(row, store.messages, index);
-  } else row.node.innerHTML = markdown(m.text);
+  } else {
+    if (m.attachments?.length && !row.prose) {
+      row.prose = document.createElement('div');
+      row.node.replaceChildren(row.prose);
+      for (const attachment of m.attachments) {
+        const img = document.createElement('img');
+        img.className = 'thumbnail';
+        img.src = route('upload/' + encodeURIComponent(attachment.filename));
+        img.alt = attachment.name;
+        row.node.append(img);
+      }
+    }
+    patchProse(row.prose || row.node, m.text);
+  }
 }
-function renderMessages(side, preserve = false) {
+function renderMessages(side, preserve = false, shift = 0) {
   const target = $(side ? 'sideMessages' : 'messages');
   const list = rowIndexes[side ? 'btw' : 'main'];
-  const expanded = preserve ? [...new Set(list.filter(r => r.work && r.node.open).map(r => r.start))] : [];
+  const expanded = preserve ? [...new Set(list.filter(r => r.work && r.node.open).map(r => r.start + shift))] : [];
   list.length = 0;
   target.replaceChildren();
   const messages = side ? state.btw.messages : state.messages;
   messages.forEach((_, index) => renderMessage(side, index, true));
   for (const i of expanded) if (list[i]?.work) list[i].node.open = true;
+  const store = side ? state.btw : state;
+  if (store.hasMore) {
+    const button = document.createElement('button');
+    button.textContent = 'Load earlier messages';
+    button.onclick = async () => {
+      button.disabled = true;
+      try {
+        const page = await api(route('messages') + '?scope=' + (side ? 'btw' : 'main') + '&before=' + store.oldestIndex);
+        if (store !== (side ? state.btw : state)) return;
+        const feed = target.parentElement;
+        const top = feed.scrollTop, height = feed.scrollHeight;
+        store.messages.unshift(...page.messages);
+        store.oldestIndex = page.oldestIndex;
+        store.hasMore = page.hasMore;
+        renderMessages(side, true, page.messages.length);
+        feed.scrollTop = top + feed.scrollHeight - height;
+      } catch (err) { button.disabled = false; report(err); }
+    };
+    target.prepend(button);
+  }
   if (!messages.length) target.innerHTML = empty(side ? 'Ask an isolated read-only question based on this conversation.' : state.active ? 'Send your first message.' : 'Create a conversation in Sessions.');
 }
 function renderDesktop() {
   $('busy').hidden = !state.desktopBusy;
   const entries = state.desktopEntries || [];
   $('desktop').innerHTML = entries.length ? '<details class="block"' + (state.desktopBusy ? ' open' : '') +
-    '><summary>Desktop updates</summary>' + entries.map(e => '<p>' + escapeHtml(typeof e.content === 'string' ? e.content :
-      JSON.stringify(e.content ?? e.tool_calls ?? e.thinking ?? e.status)) + '</p>').join('') + '</details>' : '';
+    '><summary>Live from Desktop (read-only)</summary>' + entries.map(e =>
+      '<article class="msg ' + escapeHtml(e.kind) + '"><strong>' + escapeHtml(e.title || ({ thought: 'Thought', tool: 'Tool', user: 'You', assistant: 'Assistant' })[e.kind]) +
+      '</strong> <small>' + escapeHtml(e.status) + '</small><p>' + escapeHtml(e.text) + '</p></article>').join('') + '</details>' : '';
 }
 function renderCards() {
   for (const scope of ['main', 'btw']) {
@@ -199,6 +351,7 @@ function renderControls() {
     form.querySelector('[type=submit]').disabled = !state.active || !!busy;
     form.querySelector('.stop').hidden = !running;
   }
+  renderDraftImages();
   const options = state.info?.configOptions || [];
   const labels = ['model','mode'].map(id => {
     const opt = options.find(o => o.id === id);
@@ -214,15 +367,23 @@ function renderControls() {
 function renderOverview() {
   const o = state.overview;
   if (!o) { $('overviewBody').innerHTML = empty(state.active ? 'Loading overview…' : 'Select a session.'); return; }
-  const artifacts = o.artifacts.map(name => '<button class="row" data-artifact="' + escapeHtml(name) + '">' + escapeHtml(name) + '</button>').join('');
-  const diff = o.git.diff.split('\n').map(line => '<span class="' + (line.startsWith('+') ? 'plus' : line.startsWith('-') ? 'minus' : '') +
+  const names = [...o.artifacts, ...(o.mediaArtifacts || []).map(a => a.name)];
+  const artifacts = names.map(name => '<button class="row" data-artifact="' + escapeHtml(name) + '">' + escapeHtml(name) + '</button>').join('');
+  const diff = patch => patch.split('\n').map(line => '<span class="' + (line.startsWith('+') ? 'plus' : line.startsWith('-') ? 'minus' : '') +
     '">' + escapeHtml(line) + '</span>').join('\n');
   const heading = (title, count) => '<h2>' + title + '<span class="count">' + count + '</span></h2>';
-  $('overviewBody').innerHTML = heading('Artifacts', o.artifacts.length) + (artifacts || empty('No Markdown artifacts')) + heading('Subagents', o.subagents.length) +
-    (o.subagents.map(s => '<p class="block">' + escapeHtml(s) + '</p>').join('') || empty('No subagents')) +
+  $('overviewBody').innerHTML = heading('Artifacts', names.length) + (artifacts || empty('No artifacts')) + heading('Subagents', o.subagents.length) +
+    (o.subagents.map(s => {
+      const preview = o.subagentPreviews?.findLast(p => p.name === s);
+      return preview ? '<details><summary>' + escapeHtml(s) + '</summary><p>' + escapeHtml(preview.text || preview.status) + '</p></details>' :
+        '<p class="block">' + escapeHtml(s) + '</p>';
+    }).join('') || empty('No subagents')) +
     heading('Steps', o.steps.length) + '<details class="block"><summary>Git Workspace Diff</summary>' +
     (!o.git.available ? empty('Git workspace unavailable') : '<pre>' + escapeHtml(o.git.status || 'Working tree clean') +
-      '</pre><pre>' + diff + '</pre>' + (o.git.truncated ? '<p>Output truncated</p>' : '')) + '</details>';
+      '</pre>' + (o.git.files?.length ? o.git.files.map(f =>
+        '<details class="diff-file"><summary>' + escapeHtml(f.path) + ' <span class="plus">+' + f.additions +
+        '</span> <span class="minus">-' + f.deletions + '</span></summary><pre>' + diff(f.patch) + '</pre></details>').join('') :
+        '<pre>' + diff(o.git.diff) + '</pre>') + (o.git.truncated ? '<p>Output truncated</p>' : '')) + '</details>';
 }
 function renderHeader() {
   $('title').textContent = { chat: state.active?.title || 'Chat', sessions: 'Sessions', overview: 'Overview', btw: '/btw' }[tab];
@@ -239,12 +400,15 @@ function receive(e) {
   if (e.sessionId !== state.active?.sessionId) return;
   const side = e.scope === 'btw', store = side ? state.btw : state;
   if (e.type === 'message') {
-    if (e.message) store.messages[e.index] = e.message;
-    else store.messages[e.index].text += e.append;
+    const index = e.index - (store.oldestIndex || 0);
+    if (index < 0) return;
+    if (e.message) store.messages[index] = e.message;
+    else store.messages[index].text += e.append;
+    store.totalMessages = (store.oldestIndex || 0) + store.messages.length;
     const target = $(side ? 'sideMessages' : 'messages');
     const feed = target.parentElement;
     const pinned = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 90;
-    renderMessage(side, e.index);
+    renderMessage(side, index);
     if (pinned) feed.scrollTop = feed.scrollHeight;
   } else if (e.type === 'permission') {
     state.permissions.push(e.card); renderCards();
@@ -255,7 +419,7 @@ function receive(e) {
     const last = rowIndexes[side ? 'btw' : 'main'].at(-1);
     if (last?.work) updateSummary(last, store);
     if (e.stopReason === 'error') notify('Response interrupted. Check the ACP connection.');
-  } else if (e.type === 'btw_reset') { state.btw = { messages: [] }; renderMessages(true); renderControls(); }
+  } else if (e.type === 'btw_reset') { state.btw = { messages: [], oldestIndex: 0, totalMessages: 0, hasMore: false, running: false }; renderMessages(true); renderControls(); }
   else if (e.type === 'desktop') { state.desktopBusy = e.desktopBusy; state.desktopEntries = e.entries; renderDesktop(); renderControls(); }
   else if (e.type === 'config' && !side) { state.info = e.info; renderControls(); }
 }
@@ -346,6 +510,7 @@ async function refresh(id, fresh = false) {
   const data = await api('/api/bootstrap?' + query);
   if (generation !== request) return;
   const sameSession = data.active?.sessionId === state.active?.sessionId;
+  if (!sameSession) { uploadGeneration++; uploading = false; draftImages = []; }
   state = { messages: [], permissions: [], btw: { messages: [] }, ...data };
   lastSession = state.active?.sessionId;
   try { if (lastSession) localStorage.setItem('agy-session', lastSession); } catch {}
@@ -383,6 +548,10 @@ function sheet(title, html, kind) {
 async function openArtifact(name) {
   if (!state.active) return;
   const id = state.active.sessionId;
+  if (state.overview?.mediaArtifacts?.some(a => a.name === name)) {
+    sheet(name, '<img class="artifact-image" alt="' + escapeHtml(name) + '" src="' + escapeHtml(route('artifact/' + encodeURIComponent(name))) + '">', 'artifact');
+    return;
+  }
   sheet(name, empty('Loading…'), 'artifact');
   const request = sheetGeneration;
   try {
@@ -397,8 +566,29 @@ window.addEventListener('popstate', event => {
 });
 $('sheet').addEventListener('cancel', event => { event.preventDefault(); history.back(); });
 $('dismiss').onclick = () => history.back();
-$('menu').onclick = () => sheet('Session Menu', '<button class="row new">New Session</button><button class="row" id="reload">Refresh</button>' +
+$('menu').onclick = () => sheet('Session Menu', '<button class="row new">New Session</button><button class="row" id="reload">Refresh</button><button class="row" id="notifications">Notifications</button>' +
   '<a class="row" rel="noreferrer" target="_blank" href="' + escapeHtml(state.fallbackUrl || 'https://antigravity.google.com/') + '">Official Remote Control ↗</a>', 'menu');
+
+async function notifications() {
+  let status;
+  if (!window.isSecureContext) status = 'Open this app over HTTPS to use notifications.';
+  else if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) status = 'This browser does not support push notifications here.';
+  else if (Notification.permission === 'denied') status = 'Notifications are blocked in your browser settings.';
+  else if (!state.pushEnabled) status = 'This browser supports notifications. Push is not enabled on this gateway.';
+  else {
+    if (await Notification.requestPermission() !== 'granted') status = 'Notification permission was not granted.';
+    else {
+      const { publicKey } = await api('/api/push/vapid-key');
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.getSubscription() || await registration.pushManager.subscribe({
+        userVisibleOnly: true, applicationServerKey: publicKey,
+      });
+      await api('/api/push/subscribe', subscription.toJSON());
+      status = 'Notifications are enabled.';
+    }
+  }
+  sheet('Notifications', empty(status), 'notifications');
+}
 
 function choices(option) { return (option.options || []).flatMap(o => o.options || [o]); }
 $('settings').onclick = () => {
@@ -450,11 +640,56 @@ document.addEventListener('click', async event => {
       if ($('sheet').open) history.back();
       const row = await api('/api/sessions', state.active ? { cwd: state.active.cwd } : {});
       await refresh(row.sessionId); setTab('chat');
-    } else if (b.id === 'reload') { history.back(); await refresh(state.active?.sessionId, true); }
+    } else if (b.id === 'notifications') await notifications();
+    else if (b.id === 'reload') { history.back(); await refresh(state.active?.sessionId, true); }
     else if (b.dataset.perm) { b.disabled = true; await api('/api/permission/' + b.dataset.perm, { optionId: b.dataset.option }); }
     else if (b.classList.contains('copy')) { await copy(b.nextElementSibling.textContent); b.textContent = 'Copied'; }
   } catch (err) { b.disabled = false; report(err); }
 });
+
+let draftImages = [];
+let uploadGeneration = 0, uploading = false;
+function renderDraftImages() {
+  $('chips').replaceChildren();
+  for (const image of draftImages) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.setAttribute('aria-label', 'Remove ' + image.name);
+    const img = document.createElement('img');
+    img.src = image.url;
+    img.alt = '';
+    button.append(img, '×');
+    button.onclick = () => { draftImages = draftImages.filter(i => i !== image); renderDraftImages(); };
+    $('chips').append(button);
+  }
+  $('attach').disabled = !state.active || state.desktopBusy || uploading;
+  $('chatForm').querySelector('[type=submit]').disabled = !state.active || state.desktopBusy || uploading;
+}
+$('attach').onclick = () => $('images').click();
+$('images').onchange = async () => {
+  const files = Array.from($('images').files);
+  $('images').value = '';
+  const current = ++uploadGeneration;
+  const url = route('attachment');
+  uploading = true;
+  renderDraftImages();
+  try {
+    for (const file of files) {
+      if (file.size > 4 * 1024 * 1024) throw new Error('attachment_too_large');
+      const data = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(',')[1]);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      if (current !== uploadGeneration) return;
+      const image = await api(url, { name: file.name, mimeType: file.type, dataBase64: data });
+      if (current !== uploadGeneration) return;
+      draftImages.push(image);
+    }
+  } catch (err) { if (current === uploadGeneration) report(err); }
+  finally { if (current === uploadGeneration) { uploading = false; renderDraftImages(); } }
+};
 
 for (const [form, input, side] of [[$('chatForm'), $('prompt'), false], [$('sideForm'), $('question'), true]]) {
   function resizeInput() {
@@ -470,11 +705,16 @@ for (const [form, input, side] of [[$('chatForm'), $('prompt'), false], [$('side
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const text = input.value.trim();
-    if (!text || !state.active || submitting || (side ? state.btw.running : state.running || state.desktopBusy)) return;
+    if (!text || !state.active || submitting || (!side && uploading) || (side ? state.btw.running : state.running || state.desktopBusy)) return;
     submitting = true;
     try {
       const slash = !side && /^\/btw\s+/.test(text);
-      await api(route(side || slash ? 'btw' : 'prompt'), { text: slash ? text.replace(/^\/btw\s+/, '') : text });
+      const owner = state.active.sessionId;
+      const images = side ? [] : draftImages.slice();
+      await api(route(side || slash ? 'btw' : 'prompt'), { text: slash ? text.replace(/^\/btw\s+/, '') : text,
+        attachments: images.map(({ filename, name, mimeType }) => ({ filename, name, mimeType })) });
+      if (owner !== state.active?.sessionId) return;
+      if (images.length) { draftImages = draftImages.filter(i => !images.includes(i)); renderDraftImages(); }
       if (input.value.trim() === text) { input.value = ''; resizeInput(); }
       if (slash) setTab('btw');
     } catch (err) { report(err); } finally { submitting = false; }

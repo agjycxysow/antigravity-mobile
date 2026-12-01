@@ -228,7 +228,7 @@ test('piped setup clones, links both real CLI aliases, fast-forwards and preserv
   for (const name of ['agy-mobile','antigravity-mobile']) {
     const link = path.join(bin, name);
     assert.equal(fs.readlinkSync(link), path.join(app, 'bin/cli.mjs'));
-    assert.equal(run(link, ['--version'], { env }).trim(), '0.2.0');
+    assert.equal(run(link, ['--version'], { env }).trim(), '0.3.0');
     assert.match(run(link, ['--help'], { env }), /logs \[-f\]/);
   }
   const next = importRevision(repo, [['README.md', Buffer.from('updated\n')]], first);
@@ -314,4 +314,24 @@ test('PID fallback stops its own gateway and keeps listen settings and signing k
   assert.deepEqual(await exited, [0, null]);
   assert.equal(fs.existsSync(pidFile), false);
   assert.ok(fs.existsSync(listen) && key.equals(fs.readFileSync(secret)));
+});
+
+test('purge preflights side files, rejects unknown entries and removes private gateway state', t => {
+  const { dir, env } = sandbox(t);
+  const runtime = env.AGY_MOBILE_HOME;
+  const sides = path.join(runtime, 'btw');
+  fs.mkdirSync(sides, { recursive: true });
+  for (const file of ['sessions-cache.json', 'push.json', 'server.pid']) fs.writeFileSync(path.join(runtime, file), '');
+  fs.writeFileSync(path.join(sides, 'main-1.json'), '{}');
+  const alien = path.join(sides, 'personal.txt');
+  fs.writeFileSync(alien, '');
+  const purge = () => run('bash', ['uninstall.sh', '--purge'], { env, stdio: 'pipe' });
+  assert.throws(purge, /Directory contains unrelated files/);
+  assert.ok(fs.existsSync(path.join(sides, 'main-1.json')));
+  fs.unlinkSync(alien);
+  fs.symlinkSync(dir, path.join(sides, 'alias.json'));
+  assert.throws(purge, /Directory contains unrelated files/);
+  fs.unlinkSync(path.join(sides, 'alias.json'));
+  assert.match(purge(), /Uninstalled/);
+  assert.equal(fs.existsSync(runtime), false);
 });

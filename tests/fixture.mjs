@@ -16,21 +16,27 @@ export async function gatewayFixture(t, options = {}) {
   fs.mkdirSync(path.join(sessionDir, '.system_generated/logs'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'antigravity-cli/brain'), { recursive: true });
   const processes = [];
-  const gateway = createGatewayServer({ ...options, config, spawnFactory: (_, args, options) => {
+  const create = () => createGatewayServer({ ...options, config, spawnFactory: (_, args, options) => {
     const proc = spawn(process.execPath, [mock, dir, args[2] || 'antigravity-cli'], options);
     processes.push(proc);
     return proc;
   } });
-  await new Promise(resolve => gateway.server.listen(0, '127.0.0.1', resolve));
-  t.after(async () => {
+  let gateway, base;
+  async function start() {
+    gateway = create();
+    await new Promise(resolve => gateway.server.listen(0, '127.0.0.1', resolve));
+    base = 'http://127.0.0.1:' + gateway.server.address().port;
+  }
+  async function stop() {
     const exits = processes.filter(p => p.exitCode === null && !p.signalCode)
       .map(p => new Promise(resolve => p.once('exit', resolve)));
     await gateway.close();
     await Promise.all(exits);
-    fs.rmSync(dir, { recursive: true, force: true });
-  });
+  }
+  async function restart() { await stop(); await start(); }
+  await start();
+  t.after(async () => { await stop(); fs.rmSync(dir, { recursive: true, force: true }); });
   await gateway.ready;
-  const base = 'http://127.0.0.1:' + gateway.server.address().port;
   const token = issuePairingToken(config.homeDir);
   const pair = await fetch(base + '/pair?code=' + token, { redirect: 'manual' });
   const cookie = pair.headers.get('set-cookie').split(';')[0];
@@ -38,7 +44,7 @@ export async function gatewayFixture(t, options = {}) {
   const post = (route, data = {}) => fetch(base + route, { method: 'POST',
     headers: { cookie, 'X-AGY-Client': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
   const wire = () => fs.readFileSync(path.join(dir, 'wire.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
-  return { dir, config, repo, sessionDir, gateway, base, token, pair, cookie, get, post, wire, processes };
+  return { dir, config, repo, sessionDir, get gateway() { return gateway; }, get base() { return base; }, token, pair, cookie, get, post, wire, processes, restart };
 }
 
 export async function events(f, since = '', headers = {}) {

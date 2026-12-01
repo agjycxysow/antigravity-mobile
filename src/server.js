@@ -7,7 +7,8 @@ import { gzipSync } from 'node:zlib';
 import { getConfig, loadOrCreateSecrets, readFallbackRemoteUrl } from './config.js';
 import { consumePairingToken, createSessionCookie, hasCsrfHeader, isAuthedRequest } from './auth.js';
 import { AcpPool } from './acp-client.js';
-import { detectDesktopActivity, getSessionOverview, isValidId, readArtifact, readTranscriptTail, transcriptStamp } from './overview.js';
+import { localState } from './local-state.js';
+import { replayAttachment, normalizeDesktopEntries, promptAttachments, saveAttachment, readImage, transcriptDirectory, detectDesktopActivity, getSessionOverview, isValidId, readArtifact, readTranscriptTail, transcriptStamp } from './overview.js';
 
 const web = fileURLToPath(new URL('../web/', import.meta.url));
 const assets = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'],
@@ -37,11 +38,48 @@ function record(messages, update) {
   return { index: messages.length - 1, message: messages.at(-1) };
 }
 
-async function body(req) {
+export function summarizeMessage(msg, index) {
+  const result = { ...msg, index };
+  const args = msg.rawInput ?? msg.args;
+  if (msg.kind === 'tool' && args != null) {
+    const json = JSON.stringify(args);
+    const argsBytes = Buffer.byteLength(json);
+    if (argsBytes > 512) {
+      delete result.rawInput;
+      delete result.args;
+      Object.assign(result, { argsTruncated: true, argsBytes, argsPreview: json.slice(0, 160) });
+    }
+  }
+  return result;
+}
+
+function integer(value, fallback, min, max) {
+  const n = value === null || value.trim() === '' ? NaN : Number(value);
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.trunc(n))) : fallback;
+}
+function page(messages, limit, before = messages.length) {
+  const oldestIndex = Math.max(0, before - limit);
+  return { messages: messages.slice(oldestIndex, before).map((m, i) => summarizeMessage(m, oldestIndex + i)),
+    totalMessages: messages.length, oldestIndex, hasMore: oldestIndex > 0 };
+}
+
+function shellVersion() {
+  const hash = createHash('sha256');
+  for (const name of fs.readdirSync(web, { recursive: true }).sort()) {
+    const file = path.join(web, name);
+    if (!fs.statSync(file).isFile()) continue;
+    const bytes = fs.readFileSync(file);
+    hash.update(JSON.stringify([name, bytes.length])).update(bytes);
+  }
+  return hash.digest('hex').slice(0, 16);
+}
+
+async function body(req, attachment = false) {
   const chunks = [];
   let length = 0;
-  for await (const chunk of req) {
-    if ((length += chunk.length) > 256 * 1024) throw fail(413, 'body_too_large');
+  const limit = attachment ? 6 * 1024 * 1024 : 256 * 1024;
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    if ((length += chunk.length) > limit) throw fail(413, attachment ? 'attachment_too_large' : 'body_too_large');
     chunks.push(chunk);
   }
   try {
@@ -49,6 +87,9 @@ async function body(req) {
     if (data && typeof data === 'object' && !Array.isArray(data)) return data;
   } catch (err) { if (!(err instanceof SyntaxError)) throw err; }
   throw fail(400, 'invalid_json');
+}
+function decodeName(value) {
+  try { return decodeURIComponent(value); } catch { throw fail(400, 'invalid_path'); }
 }
 function string(value) {
   if (typeof value !== 'string' || !value.trim()) throw fail(400, 'missing_value');
@@ -59,13 +100,17 @@ export function createGatewayServer(options = {}) {
   const config = { ...getConfig(), ...options.config };
   const pool = options.pool || new AcpPool(config, options.spawnFactory, options.rpcTimeoutMs);
   const staticFiles = new Map(Object.entries(assets).map(([route, [file, mime]]) => {
-    const bytes = fs.readFileSync(path.join(web, file));
+    let bytes = fs.readFileSync(path.join(web, file));
+    if (route === '/sw.js') bytes = Buffer.from(bytes.toString().replace('__SW_CACHE_VERSION__', shellVersion()));
     const etag = 'W/"' + createHash('sha256').update(bytes).digest('base64url') + '"';
     return [route, { bytes, gzip: gzipSync(bytes), mime, etag }];
   }));
   const { signingKey } = loadOrCreateSecrets(config.homeDir);
   const states = new Map(), loading = new Map(), rows = new Map(), newRows = new Map();
-  const btwSessions = new Map(), sideIds = new Set(), sideOwners = new Map();
+  const disk = localState(config.homeDir, pool.clients.map(client => client.source));
+  const btwSessions = disk.sides(), sideOwners = new Map();
+  for (const [id, side] of btwSessions) sideOwners.set(side.sideSessionId, id);
+  const sideIds = new Set(sideOwners.keys());
   const reserved = new Set(), permissions = new Map(), subscribers = new Set();
   const replay = [];
   const epoch = randomUUID();
@@ -91,6 +136,7 @@ export function createGatewayServer(options = {}) {
   }
   function addMessage(sessionId, store, update) {
     const patch = record(store.messages, update);
+    if (patch?.message) patch.message = summarizeMessage(patch.message, patch.index);
     if (patch) publish('message', { ...scopeFor(sessionId), ...patch });
   }
   for (const client of pool.clients) {
@@ -121,10 +167,37 @@ export function createGatewayServer(options = {}) {
     });
   }
 
-  async function list(fresh = false) {
-    const current = await pool.list({ fresh });
+  function remember(current) {
     for (const s of current) { rows.set(s.sessionId, s); newRows.delete(s.sessionId); }
     return [...newRows.values(), ...current].filter(s => isValidId(s.sessionId) && !sideIds.has(s.sessionId));
+  }
+  let refreshing, savedCaches = [];
+  function saveList(sessions) {
+    disk.saveSessions(sessions);
+    savedCaches = pool.clients.map(client => client.cache);
+  }
+  function refreshList() {
+    refreshing ??= pool.list({ fresh: true }).then(current => {
+      const sessions = remember(current);
+      saveList(sessions);
+      return sessions;
+    }).finally(() => { refreshing = null; });
+    return refreshing;
+  }
+  async function list(fresh = false) {
+    if (fresh) return refreshList();
+    if (!pool.primary.cache?.length) {
+      const cached = disk.sessions();
+      if (cached) {
+        refreshList().catch(() => {});
+        return remember(cached);
+      }
+      return refreshList();
+    }
+    if (pool.clients.some(c => c.ready && Date.now() - (c.cachedAt || 0) > 15000)) refreshList().catch(() => {});
+    const sessions = remember(await pool.list({ fresh: false }));
+    if (!refreshing && pool.clients.some((client, i) => client.cache !== savedCaches[i])) saveList(sessions);
+    return sessions;
   }
   async function rowFor(id) {
     if (!isValidId(id) || sideIds.has(id)) throw fail(400, 'invalid_session');
@@ -148,7 +221,13 @@ export function createGatewayServer(options = {}) {
     const promise = (async () => {
       const { updates, ...info } = await clientFor(row).loadSession(id, row.cwd);
       const state = { row, info, messages: [], stamp: currentStamp, ownStamp: previous?.ownStamp, running: false };
-      for (const update of updates) record(state.messages, update);
+      for (const update of updates) {
+        if (update.sessionUpdate === 'user_message_chunk' && update.content?.type === 'resource_link') {
+          const user = state.messages.at(-1);
+          const image = replayAttachment(brain(row), id, update.content);
+          if (image && user?.kind === 'user') (user.attachments ??= []).push(image);
+        } else record(state.messages, update);
+      }
       states.set(id, state);
       return state;
     })().finally(() => loading.delete(id));
@@ -164,15 +243,40 @@ export function createGatewayServer(options = {}) {
     const active = busy(state);
     if (active !== !!state.desktopBusy || (active && modified !== state.observed)) {
       state.desktopBusy = active;
-      if (active) state.desktopEntries = readTranscriptTail(brain(row), row.sessionId).slice(-40);
+      if (active) state.desktopEntries = normalizeDesktopEntries(readTranscriptTail(brain(row), row.sessionId).slice(-40));
       publish('desktop', { sessionId: row.sessionId, scope: 'main', desktopBusy: active, entries: state.desktopEntries || [] });
     }
     state.observed = modified;
   }
+  let watchedRow, watcher, debounce;
+  function stopWatcher() {
+    clearTimeout(debounce);
+    debounce = null;
+    watcher?.close();
+    watcher = null;
+  }
+  function watchDesktop(row) {
+    if (row !== watchedRow) stopWatcher();
+    watchedRow = row;
+    if (!row || row.source !== 'antigravity' || watcher) return;
+    try {
+      watcher = fs.watch(transcriptDirectory(brain(row), row.sessionId), { persistent: false }, (_, filename) => {
+        if (filename && filename !== 'transcript.jsonl') return;
+        if (debounce) return;
+        debounce = setTimeout(() => {
+          debounce = null;
+          const state = states.get(row.sessionId);
+          try { if (state) observe(state); }
+          catch { publish('resync', {}); }
+        }, 60);
+      });
+      watcher.on('error', stopWatcher);
+    } catch { /* The interval also covers unavailable file watchers. */ }
+  }
   const monitor = setInterval(() => {
     if (!subscribers.size || watching) return;
     watching = true;
-    try { for (const state of states.values()) observe(state); }
+    try { watchDesktop(watchedRow); for (const state of states.values()) observe(state); }
     catch { publish('resync', {}); }
     finally { watching = false; }
   }, 1000).unref();
@@ -181,13 +285,20 @@ export function createGatewayServer(options = {}) {
     for (const res of subscribers) deliver(res, frame);
   }, options.pingIntervalMs ?? 12000).unref();
 
-  function startTurn(client, id, store, text, prompt = text) {
+  function startTurn(client, id, store, text, prompt, { paths, attachments }) {
+    const index = store.messages.length;
+    const message = { kind: 'user', text, ...(attachments.length ? { attachments } : {}) };
+    if (store.sideSessionId) {
+      disk.saveSide(sideOwners.get(id), { ...store, seeded: true, messages: [...store.messages, message] });
+      store.seeded = true;
+    }
     store.running = true;
+    store.messages.push(message);
     publish('turn_start', scopeFor(id));
-    addMessage(id, store, { sessionUpdate: 'user_message_chunk', content: { text } });
+    publish('message', { ...scopeFor(id), index, message: summarizeMessage(message, index) });
     void (async () => {
       let result;
-      try { result = await client.promptSession(id, prompt); }
+      try { result = await client.promptSession(id, prompt, paths); }
       catch { result = { stopReason: 'error' }; }
       finally {
         store.running = false;
@@ -198,6 +309,13 @@ export function createGatewayServer(options = {}) {
             client.pendingPermissions.delete(p.id);
             permissions.delete(key);
             publish('permission_done', { ...scope, id: key });
+          }
+        }
+        if (store.sideSessionId) {
+          try { disk.saveSide(sideOwners.get(id), store); }
+          catch (err) {
+            if (!err.code) throw err;
+            result = { stopReason: 'error', error: 'side_save_failed' };
           }
         }
         publish('turn_done', { ...scopeFor(id), ...result });
@@ -221,17 +339,20 @@ export function createGatewayServer(options = {}) {
       if ((sideAction ? btwSessions.get(id) : state)?.running) throw fail(409, 'turn_busy');
       if (action === 'prompt') {
         if (busy(state)) { observe(state, true); throw fail(409, 'desktop_busy'); }
-        startTurn(client, id, state, string(data.text));
+        const text = string(data.text);
+        startTurn(client, id, state, text, text, promptAttachments(brain(row), id, data.attachments));
       } else if (action === 'btw/reset') {
         const side = btwSessions.get(id);
         if (side) {
           await client.closeSession(side.sideSessionId);
+          disk.removeSide(id);
           btwSessions.delete(id);
           sideOwners.delete(side.sideSessionId);
           publish('btw_reset', { sessionId: id, scope: 'btw' });
         }
       } else if (action === 'btw') {
         const question = string(data.text);
+        const images = promptAttachments(brain(row), id, data.attachments);
         let side = btwSessions.get(id);
         if (!side) {
           const info = await client.newSession(row.cwd);
@@ -251,8 +372,7 @@ export function createGatewayServer(options = {}) {
           .map(m => m.kind + ': ' + m.text.slice(-700)).join('\n');
         const prefix = side.seeded ? '' : 'Read-only side question. Main conversation: ' + row.title +
           '\nDirectory: ' + row.cwd + '\nRecent context:\n' + turns + '\nQuestion:\n';
-        side.seeded = true;
-        startTurn(client, side.sideSessionId, side, question, prefix + question);
+        startTurn(client, side.sideSessionId, side, question, prefix + question, images);
       } else if (['mode', 'model', 'config'].includes(action)) {
         const info = state.info;
         if (action === 'config') {
@@ -283,7 +403,7 @@ export function createGatewayServer(options = {}) {
     function send(status, data, mime = 'application/json', gzip) {
       let bytes = Buffer.isBuffer(data) ? data : Buffer.from(JSON.stringify(data));
       res.setHeader('Vary', 'Accept-Encoding');
-      if (acceptsGzip && (gzip || bytes.length > 1024)) {
+      if (acceptsGzip && (gzip || bytes.length >= 1024)) {
         bytes = gzip ?? gzipSync(bytes);
         res.setHeader('Content-Encoding', 'gzip');
       }
@@ -348,14 +468,17 @@ export function createGatewayServer(options = {}) {
       if (get && route === '/api/bootstrap') {
         const sessions = await list(url.searchParams.has('refresh'));
         const id = url.searchParams.get('session') || sessions[0]?.sessionId;
-        if (!id) return send(200, { sessions, active: null, cursor: cursor(), fallbackUrl: readFallbackRemoteUrl(null, config) });
+        const limit = integer(url.searchParams.get('limit'), 30, 1, 500);
+        if (!id) return send(200, { sessions, active: null, ...page([], limit), pushEnabled: false,
+          btw: { ...page([], limit), running: false }, cursor: cursor(), fallbackUrl: readFallbackRemoteUrl(null, config) });
         const row = await rowFor(id);
         const state = await hydrate(row);
+        watchDesktop(row);
         observe(state, true);
         const side = btwSessions.get(id);
-        return send(200, { sessions, active: row, info: state.info, messages: state.messages,
+        return send(200, { sessions, active: row, info: state.info, ...page(state.messages, limit), pushEnabled: false,
           desktopBusy: !!state.desktopBusy, desktopEntries: state.desktopEntries || [], running: !!state.running,
-          btw: { messages: side?.messages || [], running: !!side?.running },
+          btw: { ...page(side?.messages || [], limit), running: !!side?.running },
           permissions: [...permissions.values()].map(p => p.card).filter(p => p.sessionId === id),
           cursor: cursor(), fallbackUrl: readFallbackRemoteUrl(id, config) });
       }
@@ -374,15 +497,37 @@ export function createGatewayServer(options = {}) {
         const row = await rowFor(match[1]);
         const action = match[2];
         if (get && action === 'overview') return send(200, await getSessionOverview(brain(row), row.sessionId, row.cwd));
-        if (get && action.startsWith('artifact/')) {
-          let name;
-          try { name = decodeURIComponent(action.slice(9)); } catch { throw fail(400, 'invalid_path'); }
-          return send(200, { name, text: readArtifact(brain(row), row.sessionId, name) });
+        if (get && (action === 'messages' || action.startsWith('tool/'))) {
+          const scope = url.searchParams.get('scope') ?? 'main';
+          if (!['main', 'btw'].includes(scope)) throw fail(400, 'invalid_scope');
+          const messages = (scope === 'main' ? await hydrate(row) : btwSessions.get(row.sessionId))?.messages || [];
+          if (action === 'messages') {
+            const before = integer(url.searchParams.get('before'), messages.length, 0, messages.length);
+            return send(200, page(messages, integer(url.searchParams.get('limit'), 30, 1, 200), before));
+          }
+          const toolCallId = decodeName(action.slice(5));
+          const tool = messages.findLast(m => m.kind === 'tool' && m.toolCallId === toolCallId);
+          if (!tool) throw fail(404, 'unknown_tool');
+          return send(200, { toolCallId, title: tool.title ?? null, name: tool.name ?? null, status: tool.status ?? null,
+            args: tool.rawInput ?? tool.args ?? null });
+        }
+        if (post && action === 'attachment') return send(201, saveAttachment(brain(row), row.sessionId, await body(req, true)));
+        if (get && (action.startsWith('artifact/') || action.startsWith('upload/'))) {
+          const upload = action.startsWith('upload/');
+          const name = decodeName(action.slice(action.indexOf('/') + 1));
+          if (!upload && name.endsWith('.md')) return send(200, { name, text: readArtifact(brain(row), row.sessionId, name) });
+          const { bytes, mimeType } = readImage(brain(row), row.sessionId, name, upload);
+          if (upload) res.setHeader('Cache-Control', 'private, max-age=3600');
+          if (mimeType === 'image/svg+xml') res.setHeader('Content-Security-Policy', 'sandbox');
+          res.writeHead(200, { 'Content-Type': mimeType, 'Content-Length': bytes.length });
+          return res.end(bytes);
         }
         if (post) return send(200, await change(row, action, await body(req)));
       }
       throw fail(404, 'unknown_route');
     } catch (err) {
+      // Drain any unread request bytes so a large upload can receive its 413 response.
+      if (err.status === 413) req.resume();
       const status = err.status || (err.code === 'ENOENT' ? 404 : 502);
       send(status, { error: err.status ? err.message : status === 404 ? 'not_found' : 'gateway_error',
         ...(err.message === 'desktop_busy' ? { desktopBusy: true } : {}) });
@@ -390,7 +535,7 @@ export function createGatewayServer(options = {}) {
   });
   server.keepAliveTimeout = 65000;
   server.headersTimeout = 66000;
-  server.on('close', () => { clearInterval(monitor); clearInterval(heartbeat); pool.stop(); });
+  server.on('close', () => { stopWatcher(); clearInterval(monitor); clearInterval(heartbeat); pool.stop(); });
   function close() {
     for (const res of subscribers) res.end();
     server.closeAllConnections();

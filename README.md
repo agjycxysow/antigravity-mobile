@@ -72,9 +72,11 @@ Both `agy-mobile` and `antigravity-mobile` invoke the same CLI:
 | Tab | Capabilities |
 | :--- | :--- |
 | **Sessions** | Browse Desktop App and CLI conversations, switch active sessions, or create a new session in the current workspace. |
-| **Chat** | Read streaming replies, expand collapsed thinking/tool groups, approve tool permissions, stop generation, switch model/mode, and follow live desktop updates in read-only mode when the Desktop App is actively writing. |
-| **Overview** | Read Markdown artifacts, copy code blocks, inspect subagents and steps, and view bounded Git workspace diffs. |
-| **`/btw`** | Prefix any prompt with `/btw <question>` (or use the `/btw` tab) to ask read-only questions in an isolated `plan` session seeded with main-conversation context; reset anytime without touching the main thread. |
+| **Chat** | Read the latest 30 messages and load earlier history on demand. Expand tool arguments, approve requests, attach images up to 4 MB each, switch models or modes, and follow desktop activity live. |
+| **Overview** | Open Markdown and image artifacts, copy highlighted code, preview subagent tasks, and expand individual file diffs. |
+| **`/btw`** | Prefix any prompt with `/btw <question>` (or use the `/btw` tab) to ask read-only questions in an isolated `plan` session seeded with main-conversation context; history survives gateway restarts and can be reset from the side tab. |
+
+The session menu shows notification support. Push delivery is disabled in v0.3.0. Uploaded images live in the conversation’s brain directory. The runtime directory holds a private session list cache and side-session history.
 
 On **iPhone Safari**, tap **Share -> Add to Home Screen** for a dedicated full-screen window. On **Android Chrome**, full PWA installation and Service Worker caching are available over trusted HTTPS.
 
@@ -98,7 +100,7 @@ On **iPhone Safari**, tap **Share -> Add to Home Screen** for a dedicated full-s
 npm run check
 ```
 
-Runs all 42 tests using a mock ACP worker, isolated temp directories, and ephemeral localhost ports (verified in both UTF-8 and `LC_ALL=C` locales). In the browser console, call `window.__AGY_MOBILE_APP__.getDiagnostics()` to inspect cold-start timing, session state, and SSE health.
+Runs the test suite using a mock ACP worker, isolated temp directories, and ephemeral localhost ports (verified in both UTF-8 and `LC_ALL=C` locales). In the browser console, call `window.__AGY_MOBILE_APP__.getDiagnostics()` to inspect cold-start timing, session state, and SSE health.
 
 ## License
 

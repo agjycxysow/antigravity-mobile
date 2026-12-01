@@ -98,7 +98,7 @@ test('leading blank chunks create no message or SSE index, interior whitespace s
     assert.deepEqual(changes.map(e => e.index), Array(3).fill(boot.messages.length));
     assert.deepEqual(changes.map(e => e.message?.text ?? e.append), ['First', ' ', 'word']);
     const snapshot = await (await f.get('/api/bootstrap?session=main')).json();
-    assert.deepEqual(snapshot.messages.slice(boot.messages.length), [{ kind: 'thought', text: 'First word' }]);
+    assert.deepEqual(snapshot.messages.slice(boot.messages.length), [{ kind: 'thought', text: 'First word', index: boot.messages.length }]);
   } finally { await sse.close(); }
 });
 
@@ -321,6 +321,7 @@ test('hung control RPC recycles worker with backoff; long prompts have no RPC de
   const f = await gatewayFixture(t);
   const client = f.gateway.pool.primary;
   await f.get('/api/bootstrap?session=main');
+  const defaultTimeout = client.rpcTimeoutMs;
   client.rpcTimeoutMs = 180;
   const prompt = client.promptSession('main','hold');
   await delay(250);
@@ -329,6 +330,7 @@ test('hung control RPC recycles worker with backoff; long prompts have no RPC de
   const lost = once(client,'disconnect');
   const started = performance.now();
   await assert.rejects(client.loadSession('unresponsive', f.repo), /session\/load timed out/);
+  client.rpcTimeoutMs = defaultTimeout;
   await lost;
   await assert.rejects(client.start(), /restarting/);
   for (let i = 0; i < 100 && !client.ready; i++) await delay(30);

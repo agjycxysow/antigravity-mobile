@@ -30,7 +30,9 @@
       <div class="feed" id="chatFeed"><div id="messages"></div><div id="desktop"></div><div id="mainCards"></div></div>
       <form id="chatForm" class="composer"><div class="input-card">
         <label class="sr" for="prompt">Chat message</label><textarea id="prompt" rows="2" placeholder="Message Antigravity, or start with /btw for a side question…" required></textarea>
-        <div class="toolbar"><button type="button" id="settings" aria-label="Choose model, reasoning effort, and mode">Model &amp; Mode ⌄</button>
+        <div id="chips"></div><input type="file" id="images" accept="image/*" multiple hidden>
+        <div class="toolbar"><button type="button" id="attach" aria-label="Attach images">+</button>
+          <button type="button" id="settings" aria-label="Choose model, reasoning effort, and mode">Model &amp; Mode ⌄</button>
           <button class="send" type="submit" aria-label="Send message">↑</button><button type="button" class="stop" aria-label="Stop response" hidden>■</button>
         </div>
       </div></form>

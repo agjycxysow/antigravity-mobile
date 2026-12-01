@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { existsSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 
 export class AcpClient extends EventEmitter {
@@ -149,7 +150,12 @@ export class AcpClient extends EventEmitter {
 
   resumeSession(sessionId, cwd) { return this.call('session/resume', { sessionId, cwd, mcpServers: [] }); }
   newSession(cwd) { return this.call('session/new', { cwd, mcpServers: [] }); }
-  promptSession(sessionId, text) { return this.call('session/prompt', { sessionId, prompt: [{ type: 'text', text }] }); }
+  promptSession(sessionId, text, paths = []) {
+    const prompt = [{ type: 'text', text }, ...paths.map(({ file, name, mimeType }) => ({
+      type: 'resource_link', uri: pathToFileURL(file).href, name, mimeType,
+    }))];
+    return this.call('session/prompt', { sessionId, prompt });
+  }
   cancelSession(sessionId) { this.write({ method: 'session/cancel', params: { sessionId } }); }
   setMode(sessionId, modeId) { return this.call('session/set_mode', { sessionId, modeId }); }
   setConfigOption(sessionId, configId, value) { return this.call('session/set_config_option', { sessionId, configId, value }); }

@@ -91,3 +91,18 @@ dialog::backdrop { background:#0006 }
 .heading h2 { overflow-wrap:anywhere }.heading button { flex:none }
 dialog label { display:block; margin:10px 0 }
 dialog select { display:block; width:100%; background:var(--surface); border:1px solid var(--outline) }
+
+#attach { width:44px; height:44px; padding:0; font-size:22px }
+#settings { flex:1 }
+#chips { display:flex; flex-wrap:wrap; gap:4px }
+#chips button { display:inline-flex; align-items:center; gap:6px }
+#chips img,.thumbnail { width:44px; height:44px; object-fit:cover; border-radius:6px }
+.prose img,.artifact-image { max-width:100%; height:auto }
+.prose .thumbnail { height:44px; margin:4px }
+.prose blockquote { margin:.6em 0; padding-inline-start:12px; border-inline-start:3px solid var(--outline); color:var(--muted) }
+.tok-kw,.tok-num { color:var(--accent) }.tok-kw { font-weight:600 }
+.tok-str { color:#397044 }.tok-com { color:var(--muted); font-style:italic }
+@media (prefers-color-scheme: dark) { .tok-str { color:#99cf9f } }
+#desktop small { color:var(--muted) }
+.diff-file summary span { padding:2px 6px; border-radius:6px; background:var(--badge); font-size:12px }
+.feed { overflow-anchor:none }
