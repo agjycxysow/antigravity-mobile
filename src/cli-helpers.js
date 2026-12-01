@@ -22,7 +22,7 @@ const options = {
 
 function integer(raw, max, label) {
   const value = Number(raw);
-  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value > max) throw new Error(label + ' 数值无效');
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value > max) throw new Error('Invalid value for ' + label);
   return value;
 }
 
@@ -32,20 +32,20 @@ export function parseCliArgs(argv) {
   let command = 'up';
   if (aliases.has(args[0])) command = aliases.get(args.shift());
   else if (args.length && !args[0].startsWith('-')) command = args.shift();
-  if (!Object.hasOwn(options, command)) throw new Error('未知命令，请运行 agy-mobile --help');
+  if (!Object.hasOwn(options, command)) throw new Error('Unknown command. Run agy-mobile --help');
   let values;
   try { ({ values } = parseArgs({ args, options: options[command] })); }
-  catch { throw new Error('参数无效，请运行 agy-mobile --help'); }
+  catch { throw new Error('Invalid options. Run agy-mobile --help'); }
   const parsed = { command, ...values };
   if ('port' in values) parsed.port = integer(values.port, 65535, '--port');
   if ('lines' in values) parsed.lines = integer(values.lines, Number.MAX_SAFE_INTEGER, '-n');
   if ('host' in values && !isIP(values.host) &&
       !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.?$/i.test(values.host)) {
-    throw new Error('--host 需要 IP 地址或主机名');
+    throw new Error('--host must be an IP address or hostname');
   }
   if ('url' in values) {
     parsed.url = normalizePublicUrl(values.url);
-    if (!parsed.url) throw new Error('--url 需要公开地址');
+    if (!parsed.url) throw new Error('--url requires a public origin');
   }
   return parsed;
 }
@@ -70,11 +70,11 @@ export function printPairingInfo(config) {
   console.log(renderTerminalQr(origin + suffix));
   console.log(origin + suffix);
   if (!publicUrl) {
-    if (['0.0.0.0', '::'].includes(config.host)) console.log('主机名地址  http://' + os.hostname() + ':' + config.port + suffix);
+    if (['0.0.0.0', '::'].includes(config.host)) console.log('Hostname  http://' + os.hostname() + ':' + config.port + suffix);
     const vpn = detectTailscale();
     if (vpn) console.log('Tailscale  http://' + (vpn.dnsName || vpn.ipv4) + ':' + config.port + suffix);
   }
-  console.log('手机与主机连接同一 Wi-Fi，或通过 Tailscale / VPN 访问。配对链接使用一次后失效。');
+  console.log('Connect your phone to the same Wi-Fi, Tailscale, or VPN. Pairing links are single-use.');
 }
 
 export async function runCommand(file, args, env = process.env) {
@@ -111,7 +111,7 @@ function pidState(file, root) {
   const ps = spawnSync('ps', ['-ww', '-p', raw, '-o', 'args='], { encoding: 'utf8' });
   if (ps.error) throw ps.error;
   if (ps.status === 1 && !ps.stdout.trim()) return { stale: true };
-  if (ps.status !== 0) throw new Error('读取后台进程状态失败');
+  if (ps.status !== 0) throw new Error('Failed to inspect background process status');
   const entry = path.join(root, 'src/server.js');
   const args = ps.stdout.trim();
   if (!args.endsWith(' ' + entry)) return { foreign: true };
@@ -135,25 +135,25 @@ export function serviceStatus(homeDir, root) {
 export async function stopService(homeDir, root) {
   const service = manager();
   const state = serviceStatus(homeDir, root);
-  if (state.foreign) throw new Error('PID 已由其他进程使用');
+  if (state.foreign) throw new Error('PID belongs to another process');
   if (state.active) {
     const result = spawnSync(service.bin, service.stop, { stdio: 'inherit' });
-    if (result.status !== 0) throw new Error('停止 ' + service.name + ' 失败');
+    if (result.status !== 0) throw new Error('Failed to stop ' + service.name);
   }
   const file = path.join(homeDir, 'server.pid');
   const current = pidState(file, root);
-  if (current.foreign) throw new Error('PID 已由其他进程使用');
+  if (current.foreign) throw new Error('PID belongs to another process');
   if (current.pid) {
     try { process.kill(current.pid, 'SIGTERM'); }
     catch (err) { if (err.code !== 'ESRCH') throw err; }
     for (let i = 0; i < 50 && pidState(file, root).pid === current.pid; i++) await delay(100);
-    if (pidState(file, root).pid === current.pid) throw new Error('后台进程仍在运行');
+    if (pidState(file, root).pid === current.pid) throw new Error('Background process is still running');
   }
   if (pidState(file, root).stale) fs.rmSync(file, { force: true });
 }
 
 export async function showLogs(homeDir, { lines, follow }) {
   const file = path.join(homeDir, 'server.log');
-  if (!fs.existsSync(file)) { console.log('暂无服务日志，启动后台服务后可查看。'); return; }
+  if (!fs.existsSync(file)) { console.log('No service logs yet. Start the background service first.'); return; }
   return runCommand('tail', ['-n', String(lines), ...(follow ? ['-f'] : []), file]);
 }

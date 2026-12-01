@@ -25,7 +25,7 @@ function markdown(input) {
     if (/^\s*```/.test(line)) {
       const block = [];
       while (++i < lines.length && !/^\s*```/.test(lines[i])) block.push(lines[i]);
-      out.push('<div><button class="copy">复制</button><pre><code>' + escapeHtml(block.join('\n')) + '</code></pre></div>');
+      out.push('<div><button class="copy">Copy</button><pre><code>' + escapeHtml(block.join('\n')) + '</code></pre></div>');
     } else if (/^#{1,6} /.test(line)) {
       const level = line.startsWith('##') ? 'h3' : 'h2';
       out.push('<' + level + '>' + inline(line.replace(/^#+ /, '')) + '</' + level + '>');
@@ -53,13 +53,14 @@ function workSummary(messages, start, end, live) {
     if (messages[i].kind === 'tool') tools++;
     else thoughts = true;
   }
+  const steps = n => n + (n === 1 ? ' step' : ' steps');
   const last = messages[end];
   if (live && last.kind === 'tool' && !['completed','failed','cancelled'].includes(last.status)) {
-    return '正在执行 ' + (last.title || last.name || '工具') + '… · ' + tools + ' 步';
+    return 'Running ' + (last.title || last.name || 'tool') + '… · ' + steps(tools);
   }
-  if (live) return tools ? '正在思考… · ' + tools + ' 步' : '正在思考…';
-  if (!tools) return '思考过程';
-  return thoughts ? '已思考 · ' + tools + ' 步' : '已执行 ' + tools + ' 步';
+  if (live) return tools ? 'Thinking… · ' + steps(tools) : 'Thinking…';
+  if (!tools) return 'Thought process';
+  return thoughts ? 'Thought · ' + steps(tools) : 'Ran ' + steps(tools);
 }
 
 let state = { sessions: [], active: null, messages: [], permissions: [], btw: { messages: [] } };
@@ -74,9 +75,9 @@ const hook = window.__AGY_MOBILE_APP__ = {
 };
 function notify(message = '') { $('notice').textContent = message; $('notice').hidden = !message; }
 const descriptions = {
-  pairing_required: '请用安装时显示的配对链接打开本页。', invalid_option: '该审批选项已失效。',
-  desktop_busy: '桌面正在写入，已切换到只读跟随。', turn_busy: '请等待当前回复完成。',
-  gateway_error: '网关请求失败，请刷新或查看 doctor。', permission_expired: '这条审批已结束。',
+  pairing_required: 'Open this page with the pairing link shown by agy-mobile.', invalid_option: 'This approval option is no longer valid.',
+  desktop_busy: 'Desktop is actively writing; switched to read-only follow mode.', turn_busy: 'Wait for the current response to finish.',
+  gateway_error: 'Gateway request failed. Refresh or run agy-mobile doctor.', permission_expired: 'This permission request has expired.',
 };
 function report(err) { notify(descriptions[err.message] || err.message); }
 async function api(url, data) {
@@ -101,7 +102,7 @@ function workItem(message, old) {
   }
   const args = message.rawInput ?? message.args;
   const icon = { completed: '✓', failed: '×', cancelled: '−' }[message.status] || '⋯';
-  const label = icon + ' ' + (message.title || message.name || '工具');
+  const label = icon + ' ' + (message.title || message.name || 'Tool');
   if (args == null) {
     const el = old?.tagName === 'P' ? old : document.createElement('p');
     el.className = 'tool-title';
@@ -173,19 +174,19 @@ function renderMessages(side, preserve = false) {
   const messages = side ? state.btw.messages : state.messages;
   messages.forEach((_, index) => renderMessage(side, index, true));
   for (const i of expanded) if (list[i]?.work) list[i].node.open = true;
-  if (!messages.length) target.innerHTML = empty(side ? '从当前对话另开一个只读问题。' : state.active ? '发送第一条消息。' : '在会话页新建对话。');
+  if (!messages.length) target.innerHTML = empty(side ? 'Ask an isolated read-only question based on this conversation.' : state.active ? 'Send your first message.' : 'Create a conversation in Sessions.');
 }
 function renderDesktop() {
   $('busy').hidden = !state.desktopBusy;
   const entries = state.desktopEntries || [];
   $('desktop').innerHTML = entries.length ? '<details class="block"' + (state.desktopBusy ? ' open' : '') +
-    '><summary>桌面更新</summary>' + entries.map(e => '<p>' + escapeHtml(typeof e.content === 'string' ? e.content :
+    '><summary>Desktop updates</summary>' + entries.map(e => '<p>' + escapeHtml(typeof e.content === 'string' ? e.content :
       JSON.stringify(e.content ?? e.tool_calls ?? e.thinking ?? e.status)) + '</p>').join('') + '</details>' : '';
 }
 function renderCards() {
   for (const scope of ['main', 'btw']) {
     const cards = state.permissions.filter(p => p.scope === scope);
-    $(scope === 'main' ? 'mainCards' : 'sideCards').innerHTML = cards.map(p => '<article class="card"><h3>工具请求权限</h3><p>' +
+    $(scope === 'main' ? 'mainCards' : 'sideCards').innerHTML = cards.map(p => '<article class="card"><h3>Tool permission requested</h3><p>' +
       escapeHtml(p.toolCall.title || p.toolCall.name) + '</p><pre>' + escapeHtml(JSON.stringify(p.toolCall.rawInput || p.toolCall.args || {}, null, 2)) +
       '</pre>' + p.options.map(o => '<button ' + (o.kind?.startsWith('allow') ? 'data-allow ' : '') + 'data-perm="' + escapeHtml(p.id) + '" data-option="' + escapeHtml(o.optionId) + '">' +
         escapeHtml(o.name) + '</button>').join('') + '</article>').join('');
@@ -206,32 +207,32 @@ function renderControls() {
     if (id === 'mode') return modes?.availableModes?.find(m => m.id === modes.currentModeId)?.name;
     return state.info?.models?.currentModelId;
   }).filter(Boolean);
-  $('settings').textContent = (labels.join(' · ') || '模型与模式') + ' ⌄';
+  $('settings').textContent = (labels.join(' · ') || 'Model & Mode') + ' ⌄';
   $('settings').disabled = !state.active || !!state.running;
   $('reset').disabled = !state.active || !!state.btw.running;
 }
 function renderOverview() {
   const o = state.overview;
-  if (!o) { $('overviewBody').innerHTML = empty(state.active ? '正在读取概览…' : '请选择会话。'); return; }
+  if (!o) { $('overviewBody').innerHTML = empty(state.active ? 'Loading overview…' : 'Select a session.'); return; }
   const artifacts = o.artifacts.map(name => '<button class="row" data-artifact="' + escapeHtml(name) + '">' + escapeHtml(name) + '</button>').join('');
   const diff = o.git.diff.split('\n').map(line => '<span class="' + (line.startsWith('+') ? 'plus' : line.startsWith('-') ? 'minus' : '') +
     '">' + escapeHtml(line) + '</span>').join('\n');
   const heading = (title, count) => '<h2>' + title + '<span class="count">' + count + '</span></h2>';
-  $('overviewBody').innerHTML = heading('产物', o.artifacts.length) + (artifacts || empty('暂无 Markdown 产物')) + heading('子代理', o.subagents.length) +
-    (o.subagents.map(s => '<p class="block">' + escapeHtml(s) + '</p>').join('') || empty('暂无子代理')) +
-    heading('步骤', o.steps.length) + '<details class="block"><summary>Git 工作区差异</summary>' +
-    (!o.git.available ? empty('Git 工作区不可用') : '<pre>' + escapeHtml(o.git.status || '工作区干净') +
-      '</pre><pre>' + diff + '</pre>' + (o.git.truncated ? '<p>输出已截断</p>' : '')) + '</details>';
+  $('overviewBody').innerHTML = heading('Artifacts', o.artifacts.length) + (artifacts || empty('No Markdown artifacts')) + heading('Subagents', o.subagents.length) +
+    (o.subagents.map(s => '<p class="block">' + escapeHtml(s) + '</p>').join('') || empty('No subagents')) +
+    heading('Steps', o.steps.length) + '<details class="block"><summary>Git Workspace Diff</summary>' +
+    (!o.git.available ? empty('Git workspace unavailable') : '<pre>' + escapeHtml(o.git.status || 'Working tree clean') +
+      '</pre><pre>' + diff + '</pre>' + (o.git.truncated ? '<p>Output truncated</p>' : '')) + '</details>';
 }
 function renderHeader() {
-  $('title').textContent = { chat: state.active?.title || '对话', sessions: '会话', overview: '概览', btw: '/btw 旁路' }[tab];
+  $('title').textContent = { chat: state.active?.title || 'Chat', sessions: 'Sessions', overview: 'Overview', btw: '/btw' }[tab];
   for (const control of document.querySelectorAll('header [data-view]')) control.hidden = control.dataset.view !== tab;
 }
 function renderAll(preserve) {
   renderHeader();
   $('sessionList').innerHTML = state.sessions.map(s => '<button class="row" aria-current="' + (s.sessionId === state.active?.sessionId) + '" data-session="' + escapeHtml(s.sessionId) + '"><strong>' +
-    escapeHtml(s.title || '未命名会话') + '</strong><small title="' + escapeHtml(s.cwd) + '"><span class="workspace">' +
-    escapeHtml(s.cwd?.split('/').filter(Boolean).at(-1) || s.cwd) + '</span> · ' + escapeHtml(s.source) + '</small></button>').join('') || empty('暂无会话。');
+    escapeHtml(s.title || 'Untitled session') + '</strong><small title="' + escapeHtml(s.cwd) + '"><span class="workspace">' +
+    escapeHtml(s.cwd?.split('/').filter(Boolean).at(-1) || s.cwd) + '</span> · ' + escapeHtml(s.source) + '</small></button>').join('') || empty('No sessions yet.');
   renderMessages(false, preserve); renderMessages(true, preserve); renderDesktop(); renderCards(); renderControls(); renderOverview();
 }
 function receive(e) {
@@ -253,7 +254,7 @@ function receive(e) {
     store.running = e.type === 'turn_start'; renderControls();
     const last = rowIndexes[side ? 'btw' : 'main'].at(-1);
     if (last?.work) updateSummary(last, store);
-    if (e.stopReason === 'error') notify('回复中断，请检查 ACP 连接。');
+    if (e.stopReason === 'error') notify('Response interrupted. Check the ACP connection.');
   } else if (e.type === 'btw_reset') { state.btw = { messages: [] }; renderMessages(true); renderControls(); }
   else if (e.type === 'desktop') { state.desktopBusy = e.desktopBusy; state.desktopEntries = e.entries; renderDesktop(); renderControls(); }
   else if (e.type === 'config' && !side) { state.info = e.info; renderControls(); }
@@ -263,7 +264,7 @@ function connection(status) {
   connectionState = status;
   const badge = $('connection');
   badge.hidden = status === 'connected' || status === 'connecting';
-  badge.textContent = status === 'offline' ? '离线 · 重连' : '重连中';
+  badge.textContent = status === 'offline' ? 'Offline · Reconnect' : 'Reconnecting';
 }
 function closeStream() {
   clearTimeout(retryTimer);
@@ -382,7 +383,7 @@ function sheet(title, html, kind) {
 async function openArtifact(name) {
   if (!state.active) return;
   const id = state.active.sessionId;
-  sheet(name, empty('正在读取…'), 'artifact');
+  sheet(name, empty('Loading…'), 'artifact');
   const request = sheetGeneration;
   try {
     const data = await api(route('artifact/' + encodeURIComponent(name)));
@@ -396,20 +397,20 @@ window.addEventListener('popstate', event => {
 });
 $('sheet').addEventListener('cancel', event => { event.preventDefault(); history.back(); });
 $('dismiss').onclick = () => history.back();
-$('menu').onclick = () => sheet('会话菜单', '<button class="row new">新建会话</button><button class="row" id="reload">刷新</button>' +
-  '<a class="row" rel="noreferrer" target="_blank" href="' + escapeHtml(state.fallbackUrl || 'https://antigravity.google.com/') + '">官方远控兜底 ↗</a>', 'menu');
+$('menu').onclick = () => sheet('Session Menu', '<button class="row new">New Session</button><button class="row" id="reload">Refresh</button>' +
+  '<a class="row" rel="noreferrer" target="_blank" href="' + escapeHtml(state.fallbackUrl || 'https://antigravity.google.com/') + '">Official Remote Control ↗</a>', 'menu');
 
 function choices(option) { return (option.options || []).flatMap(o => o.options || [o]); }
 $('settings').onclick = () => {
   const info = state.info || {};
   const options = [...(info.configOptions || [])];
-  if (!options.some(o => o.id === 'mode') && info.modes) options.push({ id: 'mode', name: '模式', currentValue: info.modes.currentModeId,
+  if (!options.some(o => o.id === 'mode') && info.modes) options.push({ id: 'mode', name: 'Mode', currentValue: info.modes.currentModeId,
     options: info.modes.availableModes.map(m => ({ value: m.id, name: m.name })), viaMode: true });
-  sheet('模型与模式', options.filter(o => ['model','thought_level','mode'].includes(o.id)).map(o =>
-    '<label>' + escapeHtml(({ model: '模型', thought_level: '思考深度', mode: '模式' })[o.id]) +
+  sheet('Model & Mode', options.filter(o => ['model','thought_level','mode'].includes(o.id)).map(o =>
+    '<label>' + escapeHtml(({ model: 'Model', thought_level: 'Reasoning Effort', mode: 'Mode' })[o.id]) +
     '<select data-config="' + escapeHtml(o.id) + '"' + (o.viaMode ? ' data-mode="true"' : '') + '>' +
     choices(o).map(c => '<option value="' + escapeHtml(c.value) + '"' + (c.value === o.currentValue ? ' selected' : '') +
-      '>' + escapeHtml(c.name || c.value) + '</option>').join('') + '</select></label>').join('') || empty('当前会话没有可选配置。'), 'settings');
+      '>' + escapeHtml(c.name || c.value) + '</option>').join('') + '</select></label>').join('') || empty('No configurable options for this session.'), 'settings');
 };
 $('sheetBody').addEventListener('change', async event => {
   const select = event.target.closest('select[data-config]');
@@ -435,7 +436,7 @@ async function copy(text) {
     const input = document.createElement('textarea');
     ($('sheet').open ? $('sheet') : document.body).append(input);
     input.value = text; input.select();
-    try { if (!document.execCommand('copy')) throw new Error('请长按代码复制。'); } finally { input.remove(); }
+    try { if (!document.execCommand('copy')) throw new Error('Long-press the code block to copy.'); } finally { input.remove(); }
   }
 }
 document.addEventListener('click', async event => {
@@ -451,7 +452,7 @@ document.addEventListener('click', async event => {
       await refresh(row.sessionId); setTab('chat');
     } else if (b.id === 'reload') { history.back(); await refresh(state.active?.sessionId, true); }
     else if (b.dataset.perm) { b.disabled = true; await api('/api/permission/' + b.dataset.perm, { optionId: b.dataset.option }); }
-    else if (b.classList.contains('copy')) { await copy(b.nextElementSibling.textContent); b.textContent = '已复制'; }
+    else if (b.classList.contains('copy')) { await copy(b.nextElementSibling.textContent); b.textContent = 'Copied'; }
   } catch (err) { b.disabled = false; report(err); }
 });
 

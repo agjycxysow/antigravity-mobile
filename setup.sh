@@ -8,27 +8,27 @@ main() {
   local bin_dir=${AGY_MOBILE_BIN_DIR:-"$HOME/.local/bin"}
   local name target entry changes
 
-  command -v git >/dev/null || { echo "请安装 Git 后重新运行 setup.sh" >&2; return 1; }
+  command -v git >/dev/null || { echo "Please install Git and re-run setup.sh" >&2; return 1; }
   command -v node >/dev/null && node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)' ||
-    { echo "请安装 Node.js 22 或更高版本后重新运行 setup.sh" >&2; return 1; }
-  command -v agy >/dev/null || { echo "请安装官方 agy CLI 并登录，然后重新运行 setup.sh" >&2; return 1; }
+    { echo "Please install Node.js 22 or newer and re-run setup.sh" >&2; return 1; }
+  command -v agy >/dev/null || { echo "Please install and sign in to the official agy CLI, then re-run setup.sh" >&2; return 1; }
 
   if [[ -d "$app_dir/.git" ]]; then
     if [[ "$(git -C "$app_dir" config --get remote.origin.url)" != "$repo" || "$(git -C "$app_dir" branch --show-current)" != "$branch" ]]; then
-      echo "现有目录的仓库或分支与安装参数不同，请检查 AGY_MOBILE_APP_DIR" >&2
+      echo "Existing directory remote or branch does not match install settings; check AGY_MOBILE_APP_DIR" >&2
       return 1
     fi
     changes=$(git -C "$app_dir" status --porcelain)
     if [[ -n "$changes" ]]; then
-      echo "工作区有本地修改，已保留当前版本并跳过更新" >&2
+      echo "Local modifications detected; keeping current checkout and skipping update" >&2
     else
       git -C "$app_dir" pull --quiet --ff-only origin "$branch" 2>/dev/null ||
-        { echo "快进更新失败，请检查仓库访问权限与本地分支历史" >&2; return 1; }
+        { echo "Fast-forward update failed; check repository access and local branch history" >&2; return 1; }
     fi
   else
     mkdir -p "$(dirname "$app_dir")"
     git clone --quiet --branch "$branch" -- "$repo" "$app_dir" 2>/dev/null ||
-      { echo "克隆失败，请检查仓库、分支、访问权限和目标目录" >&2; return 1; }
+      { echo "Clone failed; check repository, branch, access permissions, and target directory" >&2; return 1; }
   fi
   app_dir=$(cd "$app_dir" && pwd -P)
   entry="$app_dir/bin/cli.mjs"
@@ -38,7 +38,7 @@ main() {
     target="$bin_dir/$name"
     if [[ -L "$target" && "$(readlink "$target")" = "$entry" ]]; then continue; fi
     if [[ -L "$target" || -e "$target" ]]; then
-      echo "命令路径已被占用，请检查 $target 或设置 AGY_MOBILE_BIN_DIR" >&2
+      echo "Command path is already occupied; check $target or set AGY_MOBILE_BIN_DIR" >&2
       return 1
     fi
     ln -s "$entry" "$target"

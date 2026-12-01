@@ -7,20 +7,20 @@ import { getConfig, detectLanAddresses, detectTailscale, isEphemeralInstall, nor
 import { parseCliArgs, printPairingInfo, probeHealth, runCommand, serviceStatus, showLogs, stopService } from '../src/cli-helpers.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const help = `用法  agy-mobile [命令] [选项]（别名 antigravity-mobile）
+const help = `Usage: agy-mobile [command] [options] (alias: antigravity-mobile)
 
   up [--host H] [--port N] [--url ORIGIN] [--foreground|-f] [--dry-run]
-       启动网关并显示配对二维码，省略命令时执行 up
-  run [--host H] [--port N] [--url ORIGIN]   前台运行
-  pair [--url ORIGIN]                       生成一次性配对链接
-  status                                    查看服务和网络地址
-  doctor                                    检查环境与连接
-  logs [-f] [-n N]                          查看日志，默认最近 50 行
-  stop                                      停止后台服务
-  restart                                   重启后台服务
-  uninstall [--purge] [--dry-run]           移除服务，可选清理运行数据
-  help, -h, --help                          显示帮助
-  -v, --version                             显示版本`;
+       Start the gateway and print a pairing QR code (default command)
+  run [--host H] [--port N] [--url ORIGIN]   Run in the foreground
+  pair [--url ORIGIN]                        Generate a one-time pairing link
+  status                                     Show service and network status
+  doctor                                     Check environment and connectivity
+  logs [-f] [-n N]                           Show recent logs (default: 50 lines)
+  stop                                       Stop the background service
+  restart                                    Restart the background service
+  uninstall [--purge] [--dry-run]            Remove service (optional data purge)
+  help, -h, --help                           Show this help
+  -v, --version                              Show version`;
 
 async function foreground(config) {
   const { createGatewayServer } = await import('../src/server.js');
@@ -40,7 +40,7 @@ async function foreground(config) {
       });
       if (closing) return;
       if (status) { await close(); return status; }
-      console.log('按 Ctrl+C 停止；如需后台常驻，请运行 setup.sh 或 npm install -g');
+      console.log('Press Ctrl+C to stop; for a background service, install via setup.sh or npm install -g');
       await once(gateway.server, 'close');
     }
   } catch (err) {
@@ -64,18 +64,18 @@ async function main() {
   if (command === 'logs') return showLogs(config.homeDir, args);
   if (command === 'stop') {
     await stopService(config.homeDir, root);
-    return console.log('后台服务已停止');
+    return console.log('Background service stopped');
   }
   if (command === 'status') {
     const daemon = serviceStatus(config.homeDir, root);
     const health = await probeHealth(config);
     const vpn = detectTailscale();
-    const state = daemon.name === 'LaunchAgent' ? (daemon.active ? '已加载' : '未加载') : (daemon.active ? '运行中' : '未运行');
+    const state = daemon.name === 'LaunchAgent' ? (daemon.active ? 'loaded' : 'not loaded') : (daemon.active ? 'running' : 'stopped');
     console.log(daemon.name + '  ' + state);
-    if (daemon.pid || daemon.stale || daemon.foreign) console.log('后台 PID  ' + (daemon.pid || '记录已失效'));
-    console.log('监听  ' + config.host + '  端口 ' + config.port);
-    console.log('/api/health  ' + (health ? 'ready=' + health.ready + ' warmSessions=' + (health.warmSessions ?? '未知') : '不可达'));
-    console.log('LAN  ' + (detectLanAddresses().join(', ') || '未检测到'));
+    if (daemon.pid || daemon.stale || daemon.foreign) console.log('Background PID  ' + (daemon.pid || 'stale'));
+    console.log('Listen  ' + config.host + '  port ' + config.port);
+    console.log('/api/health  ' + (health ? 'ready=' + health.ready + ' warmSessions=' + (health.warmSessions ?? 'unknown') : 'unreachable'));
+    console.log('LAN  ' + (detectLanAddresses().join(', ') || 'not detected'));
     if (vpn) console.log('Tailscale  ' + [vpn.dnsName, vpn.ipv4].filter(Boolean).join('  '));
     return;
   }
@@ -87,11 +87,11 @@ async function main() {
   if (!args['dry-run'] && (command === 'run' || (command === 'up' && (ephemeral || args.foreground)))) {
     return foreground(effective);
   }
-  if (!effective.port) throw new Error('后台服务需要固定端口，请指定 1–65535');
+  if (!effective.port) throw new Error('Background service requires a fixed port between 1 and 65535');
   const script = [path.join(root, 'install.sh'), '--host', effective.host, '--port', String(effective.port)];
   if (args['dry-run']) script.push('--dry-run');
   else if (command === 'restart') {
-    if (ephemeral) throw new Error('请通过 setup.sh 或 npm install -g 安装后重启后台服务');
+    if (ephemeral) throw new Error('Install via setup.sh or npm install -g before restarting the background service');
     await stopService(config.homeDir, root);
     script.push('--no-pair');
   } else {
@@ -99,7 +99,7 @@ async function main() {
     const changed = (args.host !== undefined && args.host !== installed.host) ||
       (args.port !== undefined && args.port !== installed.port);
     if (!changed && (await probeHealth(effective))?.ready) {
-      console.log('网关已运行');
+      console.log('Gateway already running');
       return printPairingInfo(effective);
     }
   }

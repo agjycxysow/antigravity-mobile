@@ -10,7 +10,7 @@ while (($#)); do
     --dry-run) dry=1 ;;
     --purge) purge=1 ;;
     --platform) platform=${2:?missing platform}; shift ;;
-    *) echo "未知参数 $1" >&2; exit 2 ;;
+    *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
 done
@@ -19,22 +19,22 @@ case "$platform" in
   Linux|LINUX|linux) kind=systemd; definition="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/antigravity-mobile.service" ;;
   *) exit 2 ;;
 esac
-if ((dry)); then echo "移除服务 ${definition}；清理运行目录选项 ${purge}"; exit 0; fi
+if ((dry)); then echo "Remove service ${definition}; purge runtime directory: ${purge}"; exit 0; fi
 [[ "$(uname -s)" = Darwin && "$kind" = launch || "$(uname -s)" = Linux && "$kind" = systemd ]] || exit 2
 if [[ "$kind" = launch ]]; then
   job="gui/$(id -u)/com.antigravity.mobile"
   if launchctl print "$job" >/dev/null 2>&1; then launchctl bootout "$job"; fi
 elif [[ -f "$definition" ]]; then
   if systemctl --user show-environment >/dev/null 2>&1; then systemctl --user disable --now antigravity-mobile.service
-  else echo "请在可访问 systemd 用户服务的会话内卸载" >&2; exit 1; fi
+  else echo "Run uninstall from a session with systemd user access" >&2; exit 1; fi
 fi
 if [[ -f "$home_dir/server.pid" ]]; then
   pid=$(cat "$home_dir/server.pid")
   if [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null; then
-    [[ "$(ps -p "$pid" -o args=)" == *" $root/src/server.js" ]] || { echo "PID 已由其他进程使用" >&2; exit 1; }
+    [[ "$(ps -p "$pid" -o args=)" == *" $root/src/server.js" ]] || { echo "PID belongs to another process" >&2; exit 1; }
     kill "$pid"
     for ((i=0;i<50;i++)); do kill -0 "$pid" 2>/dev/null || break; sleep .1; done
-    if kill -0 "$pid" 2>/dev/null; then echo "后台进程仍在运行" >&2; exit 1; fi
+    if kill -0 "$pid" 2>/dev/null; then echo "Background process is still running" >&2; exit 1; fi
   fi
   rm -f "$home_dir/server.pid"
 fi
@@ -54,4 +54,4 @@ for(const e of entries) fs.unlinkSync(path.join(dir,e.name));
 fs.rmdirSync(dir);
 NODE
 fi
-echo "已卸载 Antigravity Mobile"
+echo "Uninstalled Antigravity Mobile"

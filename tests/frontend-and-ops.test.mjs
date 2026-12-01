@@ -71,7 +71,7 @@ test('doctor exits zero and does not expose pairing credentials or create files'
   const before = fs.readdirSync(dir);
   const report = execFileSync(process.execPath,['scripts/doctor.mjs'], {env,encoding:'utf8'});
   assert.match(report,/0600/);
-  assert.match(report,/不可达/);
+  assert.match(report,/unreachable/);
   assert.ok(!report.includes(signingKey) && !report.includes(code) && !report.includes('pair?code='));
   assert.deepEqual(fs.readdirSync(dir),before);
 });
@@ -94,8 +94,8 @@ test('official shell colors and summary labels for historical and active work', 
   assert.doesNotMatch(shell, /#(?:165b43|f6f7f4|e3eee1|bdd596)/i);
   const labels = new vm.Script(read('web/app.js').split('let state =')[0] + '\nworkSummary').runInNewContext({});
   const messages = [{kind:'thought'},{kind:'tool',title:'Read'},{kind:'tool',title:'Search'}];
-  assert.equal(labels(messages,0,2,true),'正在执行 Search… · 2 步');
-  assert.equal(labels(messages,0,2,false),'已思考 · 2 步');
-  assert.equal(labels(messages,1,2,false),'已执行 2 步');
-  assert.equal(labels(messages,0,0,false),'思考过程');
+  assert.equal(labels(messages,0,2,true),'Running Search… · 2 steps');
+  assert.equal(labels(messages,0,2,false),'Thought · 2 steps');
+  assert.equal(labels(messages,1,2,false),'Ran 2 steps');
+  assert.equal(labels(messages,0,0,false),'Thought process');
 });

@@ -97,7 +97,7 @@ test('mobile work disclosures, interrupted SSE replay, wake and composer draft',
 
     const run = await f.post('/api/session/main/prompt',{text:'hold'});
     assert.equal(run.status,200);
-    await until(group + "?.firstChild.textContent.includes('正在执行 Read')");
+    await until(group + "?.firstChild.textContent.includes('Running Read')");
     await js(group + '.firstChild.click()');
     const tool = {sessionUpdate:'tool_call_update',toolCallId:'tool-1',title:'Read',rawInput:{file:'a'},status:'completed'};
     update(tool);
@@ -105,16 +105,16 @@ test('mobile work disclosures, interrupted SSE replay, wake and composer draft',
     await js(group + ".querySelector('.tool-line summary').click()");
     chunk('agent_thought_chunk','Next thought');
     update({sessionUpdate:'tool_call',toolCallId:'tool-2',title:'Search',status:'in_progress'});
-    await until(group + ".firstChild.textContent.includes('Search… · 2 步')");
+    await until(group + ".firstChild.textContent.includes('Search… · 2 steps')");
     assert.equal(await js(group + '.open'),true);
     assert.equal(await js(group + ".querySelector('.tool-line').open"),true);
     assert.equal(await js("document.querySelectorAll('#messages .work-group').length"),1);
     chunk('agent_message_chunk','Response');
     chunk('agent_thought_chunk','Second group');
     await until("document.querySelectorAll('#messages .work-group').length === 2");
-    assert.equal(await js(group + '.firstChild.textContent'),'已思考 · 2 步');
+    assert.equal(await js(group + '.firstChild.textContent'),'Thought · 2 steps');
     await f.post('/api/session/main/cancel');
-    await until("document.querySelector('#messages .work-group:last-child')?.firstChild.textContent === '思考过程'");
+    await until("document.querySelector('#messages .work-group:last-child')?.firstChild.textContent === 'Thought process'");
     await js("document.querySelector('#prompt').value = '草稿保留';");
     f.gateway.server.closeAllConnections();
     chunk('agent_message_chunk','One missed response');

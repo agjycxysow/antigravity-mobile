@@ -17,20 +17,20 @@ while (($#)); do
     --port) port=${2:?missing port}; shift ;;
     --host) host=${2:?missing host}; shift ;;
     --platform) platform=${2:?missing platform}; shift ;;
-    *) echo "未知参数 $1" >&2; exit 2 ;;
+    *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
 done
-node_bin=$(command -v node) || { echo "需要 Node.js 22+" >&2; exit 1; }
-command -v agy >/dev/null || { echo "需要已登录的 agy CLI" >&2; exit 1; }
+node_bin=$(command -v node) || { echo "Requires Node.js 22+" >&2; exit 1; }
+command -v agy >/dev/null || { echo "Requires a signed-in agy CLI" >&2; exit 1; }
 "$node_bin" -e 'if(Number(process.versions.node.split(".")[0])<22) process.exit(1)'
 export HOST="$host" PORT="$port" AGY_MOBILE_HOME="$home_dir"
-[[ "$home_dir" = /* && "$home_dir" != "/" && "$home_dir" != "$HOME" ]] || { echo "需要独立的绝对运行目录" >&2; exit 2; }
+[[ "$home_dir" = /* && "$home_dir" != "/" && "$home_dir" != "$HOME" ]] || { echo "Requires a dedicated absolute runtime directory" >&2; exit 2; }
 "$node_bin" -e 'if(!/^\d+$/.test(process.env.PORT)||+process.env.PORT<1||+process.env.PORT>65535||!/^[a-zA-Z0-9.:-]+$/.test(process.env.HOST)) process.exit(2)'
 case "$platform" in
   Darwin|DARWIN|darwin) kind=launch; definition="$HOME/Library/LaunchAgents/com.antigravity.mobile.plist" ;;
   Linux|LINUX|linux) kind=systemd; definition="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/antigravity-mobile.service" ;;
-  *) echo "不支持的平台 $platform" >&2; exit 2 ;;
+  *) echo "Unsupported platform: $platform" >&2; exit 2 ;;
 esac
 if (( ! dry )); then
   [[ "$(uname -s)" = Darwin && "$kind" = launch || "$(uname -s)" = Linux && "$kind" = systemd ]] || exit 2
@@ -79,7 +79,7 @@ if [[ "$kind" != pid ]]; then
   generate > "$tmp"
   mv "$tmp" "$definition"
 fi
-if ((!start)); then echo "配置已生成"; exit 0; fi
+if ((!start)); then echo "Service definition generated"; exit 0; fi
 if [[ "$kind" = launch ]]; then
   domain="gui/$(id -u)"
   if launchctl print "$domain/com.antigravity.mobile" >/dev/null 2>&1; then launchctl bootout "$domain/com.antigravity.mobile"; fi
@@ -93,10 +93,10 @@ else
   if [[ -f "$pidfile" ]]; then
     pid=$(cat "$pidfile")
     if [[ "$pid" =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null; then
-      [[ "$(ps -p "$pid" -o args=)" == *" $root/src/server.js" ]] || { echo "PID 已由其他进程使用" >&2; exit 1; }
+      [[ "$(ps -p "$pid" -o args=)" == *" $root/src/server.js" ]] || { echo "PID belongs to another process" >&2; exit 1; }
       kill "$pid"
       for ((i=0;i<50;i++)); do kill -0 "$pid" 2>/dev/null || break; sleep .1; done
-      if kill -0 "$pid" 2>/dev/null; then echo "旧进程仍在运行" >&2; exit 1; fi
+      if kill -0 "$pid" 2>/dev/null; then echo "Previous process is still running" >&2; exit 1; fi
     fi
   fi
   nohup "$node_bin" "$root/src/server.js" </dev/null >>"$home_dir/server.log" 2>&1 &
@@ -110,7 +110,7 @@ for(let i=0;i<60;i++){
   if ((await probeHealth({host:process.env.HOST,port:Number(process.env.PORT)}))?.ready) process.exit(0);
   await delay(500);
 }
-console.error('ACP 未就绪，请运行 agy-mobile doctor');
+console.error('ACP is not ready; run agy-mobile doctor');
 process.exit(1);
 NODE
-if ((pair)); then "$node_bin" "$root/scripts/pair.mjs"; else echo "网关已就绪"; fi
+if ((pair)); then "$node_bin" "$root/scripts/pair.mjs"; else echo "Gateway is ready"; fi

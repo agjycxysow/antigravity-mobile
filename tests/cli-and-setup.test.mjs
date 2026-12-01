@@ -154,7 +154,7 @@ test('pair and doctor use sanitized origins, and diagnostics keep pairing creden
   const code = pair.match(/code=([\w-]+)/)[1];
   const key = JSON.parse(fs.readFileSync(path.join(env.AGY_MOBILE_HOME, 'secrets.json'))).signingKey;
   const report = run(process.execPath, [cli, 'doctor'], { env });
-  assert.match(report, /Tailscale  已连接 \(node.example\)/);
+  assert.match(report, /Tailscale  connected \(node.example\)/);
   assert.match(report, /AGY_MOBILE_PUBLIC_URL  https:\/\/env.example\n/);
   assert.ok(![code,key,'private?','hidden','pair?code='].some(value => report.includes(value)));
 });
@@ -174,7 +174,7 @@ test('stable up reuses a ready gateway and issues a fresh pairing token', async 
   const args = [cli, 'up','--host',env.HOST,'--port',String(port),'--url','https://gateway.example'];
   const first = (await exec(process.execPath, args, { env })).stdout;
   const second = (await exec(process.execPath, args, { env })).stdout;
-  assert.match(first, /网关已运行/);
+  assert.match(first, /Gateway already running/);
   assert.ok(first.match(/code=([\w-]+)/)[1] !== second.match(/code=([\w-]+)/)[1]);
   assert.equal(fs.existsSync(path.join(dir, 'manager-calls')), false);
 });
@@ -183,20 +183,20 @@ test('logs, status, stop and service previews operate only on the isolated insta
   const { dir, env, mock } = sandbox(t);
   const invoke = (...args) => run(process.execPath, [cli, ...args], { env });
   fs.mkdirSync(env.AGY_MOBILE_HOME);
-  assert.match(invoke('logs'), /暂无/);
+  assert.match(invoke('logs'), /No service logs yet/);
   fs.writeFileSync(path.join(env.AGY_MOBILE_HOME, 'server.log'), 'one\ntwo\nthree\n');
   assert.equal(invoke('logs','-n','2'), 'two\nthree\n');
   assert.match(invoke('status'), /Tailscale.*node.example/);
   assert.match(invoke('up','--dry-run','--port','19001'), /19001/);
-  assert.match(invoke('uninstall','--dry-run','--purge'), /清理运行目录/);
+  assert.match(invoke('uninstall','--dry-run','--purge'), /purge runtime directory: 1/);
   const manager = process.platform === 'darwin' ? 'launchctl' : 'systemctl';
   mock(manager, 'echo "$@" >> "$HOME/manager-calls"; exit 0');
-  assert.match(invoke('stop'), /已停止/);
+  assert.match(invoke('stop'), /stopped/);
   const calls = fs.readFileSync(path.join(dir, 'manager-calls'), 'utf8');
   assert.match(calls, process.platform === 'darwin' ? /bootout gui\/\d+\/com.antigravity.mobile/ : /--user stop antigravity-mobile.service/);
   const pidFile = path.join(env.AGY_MOBILE_HOME, 'server.pid');
   fs.writeFileSync(pidFile, String(process.pid));
-  assert.throws(() => run(process.execPath, [cli,'stop'], { env, stdio: 'pipe' }), /PID 已由其他进程使用/);
+  assert.throws(() => run(process.execPath, [cli,'stop'], { env, stdio: 'pipe' }), /PID belongs to another process/);
 });
 
 // Seed an isolated local mirror with Git's fixture import format. The project
@@ -290,7 +290,7 @@ esac`);
   const before = probes;
   const restarted = await exec(process.execPath, [cli,'restart'], { env, timeout: 8000 });
   assert.ok(probes > before);
-  assert.match(restarted.stdout, /已就绪/);
+  assert.match(restarted.stdout, /Gateway is ready/);
   assert.ok(!restarted.stdout.includes('/pair?code='));
   assert.ok(key.equals(fs.readFileSync(secret)) && digest.equals(fs.readFileSync(pairing)));
   assert.equal(fs.existsSync(path.join(dir,'loaded')), true);
@@ -307,7 +307,7 @@ test('PID fallback stops its own gateway and keeps listen settings and signing k
   const pidFile = path.join(env.AGY_MOBILE_HOME, 'server.pid');
   fs.writeFileSync(pidFile, String(child.pid));
   const report = await exec(process.execPath, [cli,'status'], { env });
-  assert.ok(report.stdout.includes('后台 PID  ' + child.pid));
+  assert.ok(report.stdout.includes('Background PID  ' + child.pid));
   const secret = path.join(env.AGY_MOBILE_HOME, 'secrets.json');
   const key = fs.readFileSync(secret);
   await exec(process.execPath, [cli,'stop'], { env, timeout: 8000 });

@@ -7,7 +7,7 @@ import { isIPv4 } from 'node:net';
 
 export function normalizePublicUrl(raw) {
   if (raw == null || raw === '') return null;
-  const invalid = () => new Error('公开地址需要使用 http:// 或 https://，且不可包含登录凭据');
+  const invalid = () => new Error('Public URL must use http:// or https:// without embedded credentials');
   if (typeof raw !== 'string') throw invalid();
   const value = raw.trim();
   if (!value) return null;

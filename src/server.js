@@ -339,7 +339,7 @@ export function createGatewayServer(options = {}) {
         const cwd = data.cwd === undefined ? process.cwd() : string(data.cwd);
         if (!path.isAbsolute(cwd) || !fs.statSync(cwd).isDirectory()) throw fail(400, 'invalid_directory');
         const info = await pool.primary.newSession(cwd);
-        const row = { sessionId: info.sessionId, title: '新会话', updatedAt: new Date().toISOString(), cwd, source: config.source };
+        const row = { sessionId: info.sessionId, title: 'New Session', updatedAt: new Date().toISOString(), cwd, source: config.source };
         newRows.set(row.sessionId, row);
         rows.set(row.sessionId, row);
         states.set(row.sessionId, { row, info, messages: [], stamp: stamp(row), ownStamp: stamp(row) });

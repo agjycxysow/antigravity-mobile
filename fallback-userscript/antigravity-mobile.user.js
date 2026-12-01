@@ -106,9 +106,9 @@ function initOuterController(refresh) {
   }
   const switchInstance = () => location.assign('/?noAutoRedirect=1');
   const reload = () => location.reload();
-  const retry = button('重试连接', reload);
-  card.append(label, elapsed, button('切换实例', switchInstance), retry);
-  const banner = button('连接可能已休眠 · 点击重连', reload);
+  const retry = button('Retry', reload);
+  card.append(label, elapsed, button('Switch Instance', switchInstance), retry);
+  const banner = button('Connection may be sleeping · Tap to reconnect', reload);
   banner.id = 'agy-mobile-reconnect-banner';
   let active = false, cold = true, started = 0, hiddenAt = 0, timeout, timer, pending, knownFrame;
   function conversations() {
@@ -152,9 +152,9 @@ function initOuterController(refresh) {
     }
     if (!started) started = Date.now();
     const seconds = Math.floor((Date.now() - started) / 1000);
-    const title = (failed ? '连接失败 · ' : '正在连接 · ') + id.slice(0, 8);
+    const title = (failed ? 'Connection failed · ' : 'Connecting · ') + id.slice(0, 8);
     if (label.textContent !== title) label.textContent = title;
-    const time = seconds + ' 秒';
+    const time = seconds + 's';
     if (elapsed.textContent !== time) elapsed.textContent = time;
     retry.hidden = !failed && seconds < 10;
     if (!card.isConnected) document.body.append(card);
@@ -304,18 +304,18 @@ function initInnerController(refresh) {
     return node;
   }
   const nav = element('nav', 'agy-mobile-bottom-nav');
-  nav.setAttribute('aria-label', '移动导航');
+  nav.setAttribute('aria-label', 'Mobile navigation');
   const tabs = modes.map((value, index) => {
-    const tab = button(['会话', '对话', '概览', '旁路'][index], () => setMode(value));
+    const tab = button(['Sessions', 'Chat', 'Overview', '/btw'][index], () => setMode(value));
     nav.append(tab);
     return tab;
   });
-  const backdrop = button('关闭面板', () => menuOpen ? showMenu(false) : setMode('chat'));
+  const backdrop = button('Close panel', () => menuOpen ? showMenu(false) : setMode('chat'));
   backdrop.id = 'agy-mobile-backdrop';
   const strip = element('div', 'agy-mobile-side-bar');
-  strip.append(button('← 返回对话', () => setMode('chat')), button('+ 新建 /btw', openNewBtw));
+  strip.append(button('← Back to Chat', () => setMode('chat')), button('+ New /btw', openNewBtw));
   const top = element('div', 'agy-mobile-top-actions');
-  const more = button('更多', () => showMenu(!menuOpen));
+  const more = button('More', () => showMenu(!menuOpen));
   top.append(button('+ /btw', openNewBtw), more);
   for (const bar of [nav, strip, top]) {
     for (const type of ['pointerdown', 'mousedown', 'click']) {
@@ -328,16 +328,16 @@ function initInnerController(refresh) {
   function menuItem(label, action) {
     return button(label, () => { showMenu(false); action(); });
   }
-  menu.append(menuItem('切换实例', () => send('inner:request-switch-instance')),
-    menuItem('重新连接', () => send('inner:request-reload')),
-    menuItem('Google 账号', () => send('inner:request-toggle-account')),
-    menuItem('切换桌面原版视图', () => {
+  menu.append(menuItem('Switch Instance', () => send('inner:request-switch-instance')),
+    menuItem('Reconnect', () => send('inner:request-reload')),
+    menuItem('Google Account', () => send('inner:request-toggle-account')),
+    menuItem('Desktop View', () => {
       send('inner:disable');
       sessionStorage.setItem(STORAGE_KEYS.disabled, '1');
       refresh();
       showRestore();
     }));
-  const restore = button('恢复移动视图', () => {
+  const restore = button('Mobile View', () => {
     sessionStorage.removeItem(STORAGE_KEYS.disabled);
     send('inner:enable');
     refresh();
