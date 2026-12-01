@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#f3f3f3">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Antigravity Mobile</title>
+  <link rel="preload" as="style" href="/app.css">
+  <link rel="preload" as="script" href="/app.js">
+  <link rel="manifest" href="/manifest.json"><link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/app.css"><script src="/app.js" defer></script>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <button data-view="btw" data-tab="chat" hidden>← 返回</button>
+    <h1 id="title">对话</h1>
+    <button id="connection" aria-label="重新连接" hidden></button>
+    <button data-view="chat" data-tab="btw" aria-label="打开旁路问答">+ /btw</button>
+    <button data-view="chat" id="menu" aria-label="打开会话菜单">•••</button>
+    <button data-view="sessions" class="new primary" hidden>＋ 新建</button>
+    <button data-view="overview" id="refreshOverview" hidden>刷新</button>
+    <button data-view="btw" id="reset" hidden>重置旁路</button>
+  </header>
+  <p id="notice" role="status" hidden></p>
+  <main>
+    <section id="chat" class="panel" aria-label="对话">
+      <div id="busy" class="banner" hidden>桌面正在写入，当前以只读方式跟随。</div>
+      <div class="feed" id="chatFeed"><div id="messages"></div><div id="desktop"></div><div id="mainCards"></div></div>
+      <form id="chatForm" class="composer"><div class="input-card">
+        <label class="sr" for="prompt">对话消息</label><textarea id="prompt" rows="2" placeholder="输入消息，输入 /btw 发起旁路提问…" required></textarea>
+        <div class="toolbar"><button type="button" id="settings" aria-label="选择模型、思考深度和模式">模型与模式 ⌄</button>
+          <button class="send" type="submit" aria-label="发送消息">↑</button><button type="button" class="stop" aria-label="停止回复" hidden>■</button>
+        </div>
+      </div></form>
+    </section>
+    <section id="sessions" class="panel" aria-label="会话" hidden><div id="sessionList" class="feed"></div></section>
+    <section id="overview" class="panel" aria-label="概览" hidden><div id="overviewBody" class="feed"></div></section>
+    <section id="btw" class="panel" aria-label="旁路问答" hidden>
+      <div class="feed" id="sideFeed"><div id="sideMessages"></div><div id="sideCards"></div></div>
+      <form id="sideForm" class="composer"><div class="input-card">
+        <label class="sr" for="question">旁路问题</label><textarea id="question" rows="2" placeholder="基于当前对话，单独提问…" required></textarea>
+        <div class="toolbar"><span class="meta">Plan · 只读旁路</span><button class="send" type="submit" aria-label="发送旁路问题">↑</button><button type="button" class="stop" aria-label="停止旁路回复" hidden>■</button></div>
+      </div></form>
+    </section>
+  </main>
+  <nav aria-label="主导航">
+    <button data-tab="sessions">会话</button><button data-tab="chat" aria-current="true">对话</button>
+    <button data-tab="overview">概览</button><button data-tab="btw">旁路</button>
+  </nav>
+</div>
+<dialog id="sheet" aria-labelledby="sheetTitle"><div class="heading"><h2 id="sheetTitle"></h2><button id="dismiss" aria-label="关闭">关闭</button></div><div id="sheetBody" class="feed"></div></dialog>
+</body>
+</html>

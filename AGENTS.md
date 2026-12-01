@@ -1,0 +1,11 @@
+# Antigravity Mobile — Project Conventions
+
+- **Runtime & Zero Dependencies**: Target Node.js `>= 22.0.0` (built-in `http`, `fs`, `crypto`, `child_process`, `readline`, `zlib`, `node:test`). Use zero external npm runtime dependencies so `bash ./install.sh` works offline/airgapped with no `npm install` needed on both macOS and Linux.
+- **Platform Support**: macOS (Apple Silicon / Intel via `LaunchAgent`) and Linux servers (`systemd --user` with automatic fallback to detached background daemon + PID file when systemd user session is unavailable, e.g. containers/SSH without linger).
+- **Mobile Browser Support**: iOS Safari 17+ (Standalone PWA + Safari) and Android Chrome 120+ (Standalone PWA + Chrome). Follow WCAG 2.5.5 (`>= 44x44px` touch targets), `100svh` for fixed shells/sheets, `env(safe-area-inset-*)`, `interactive-widget=resizes-content` + `visualViewport` keyboard handling, IME-safe Enter handling for Chinese input, and `history.pushState` / `popstate` drawer dismissal for Android back swipe.
+- **Security & Compliance**:
+  - NEVER modify official `Antigravity.app` binaries, NEVER bypass auth/region checks, and NEVER spawn unauthorized public reverse-tunnel binaries (`cloudflared`, `ngrok`, etc.).
+  - Every `/api/*` endpoint (except minimal `/api/health`) MUST verify the signed/constant-time `HttpOnly; SameSite=Lax` session cookie. Mutating `POST` endpoints MUST additionally verify custom header `X-AGY-Client: 1` (CSRF protection).
+  - Strictly sanitize and confine all artifact/file reads inside the target conversation's brain directory (`path.resolve` prefix check; zero path traversal).
+  - Never print, log, or leak auth tokens, cookies, or environment secrets in doctor output or logs (except the one-time pairing URL printed explicitly to stdout during explicit pairing via `install.sh`, `pair`, `up`, or `run`).
+- **Official Protocol Only**: Communicate with Antigravity exclusively via documented `agy acp` JSON-RPC over stdio (`--app-data-dir antigravity` on macOS/desktop-enabled hosts, automatically detecting whether desktop data dir exists and also supporting default `antigravity-cli`) and documented disk transcripts/artifacts under `~/.gemini/<app-data-dir>/brain/<conversation-id>/`.
