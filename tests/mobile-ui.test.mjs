@@ -211,7 +211,7 @@ test('mobile composer previews and sends images, overview opens media and diffs,
   fs.writeFileSync(path.join(f.repo, 'file.txt'), 'two\n');
   await mobilePage(f, async ({ js, until, call }) => {
     const app = 'window.__AGY_MOBILE_APP__';
-    assert.equal(await js(app + '.version'), '0.3.0');
+    assert.equal(await js(app + '.version'), '0.4.0');
     assert.deepEqual(await js("['offsetWidth','offsetHeight'].map(k => document.querySelector('#attach')[k])"), [44, 44]);
     const { root } = await call('DOM.getDocument');
     const { nodeId } = await call('DOM.querySelector', { nodeId: root.nodeId, selector: '#images' });

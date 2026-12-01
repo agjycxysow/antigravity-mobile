@@ -4,3 +4,5 @@ work/
 .runtime/
 *.log
 *.pid
+
+dist/

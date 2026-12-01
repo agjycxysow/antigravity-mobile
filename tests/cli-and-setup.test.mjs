@@ -228,7 +228,7 @@ test('piped setup clones, links both real CLI aliases, fast-forwards and preserv
   for (const name of ['agy-mobile','antigravity-mobile']) {
     const link = path.join(bin, name);
     assert.equal(fs.readlinkSync(link), path.join(app, 'bin/cli.mjs'));
-    assert.equal(run(link, ['--version'], { env }).trim(), '0.3.0');
+    assert.equal(run(link, ['--version'], { env }).trim(), '0.4.0');
     assert.match(run(link, ['--help'], { env }), /logs \[-f\]/);
   }
   const next = importRevision(repo, [['README.md', Buffer.from('updated\n')]], first);

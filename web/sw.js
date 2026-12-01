@@ -25,3 +25,31 @@ self.addEventListener('fetch', event => {
     return response;
   })());
 });
+
+self.addEventListener('push', event => {
+  let data = {};
+  try { data = event.data?.json() || {}; } catch {}
+  const title = typeof data.title === 'string' ? data.title : 'Antigravity Mobile';
+  const body = typeof data.body === 'string' ? data.body : '';
+  const id = typeof data.sessionId === 'string' && /^[a-zA-Z0-9_-]+$/.test(data.sessionId) ? data.sessionId : '';
+  event.waitUntil(self.registration.showNotification(title, { body, icon: '/icon.svg', data: { sessionId: id } }));
+});
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const id = event.notification.data?.sessionId;
+  const target = new URL('/', self.location.origin);
+  if (typeof id === 'string' && /^[a-zA-Z0-9_-]+$/.test(id)) target.searchParams.set('session', id);
+  event.waitUntil((async () => {
+    const windows = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
+      .filter(client => new URL(client.url).origin === target.origin);
+    const preferred = windows.find(client => client.focused) || windows[0];
+    if (preferred) {
+      if (!target.search) return preferred.focus();
+      if (typeof preferred.navigate === 'function') {
+        const navigated = await preferred.navigate(target.href).catch(() => null);
+        if (navigated) return navigated.focus();
+      }
+    }
+    return self.clients.openWindow(target.href);
+  })());
+});

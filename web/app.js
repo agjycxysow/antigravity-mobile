@@ -163,7 +163,7 @@ let tab = 'chat', stream, generation = 0, sheetGeneration = 0;
 let connectionState = 'connecting', reconnects = 0, lastEventAt = 0, lastCursor = '';
 let retryTimer, retryDelay = 500, needsSnapshot = true;
 const hook = window.__AGY_MOBILE_APP__ = {
-  version: '0.3.0', ready: false, coldStartMs: null,
+  version: '0.4.0', ready: false, coldStartMs: null,
   getState: () => structuredClone({ ...state, tab }), setTab, openArtifact,
   getDiagnostics: () => ({ version: hook.version, ready: hook.ready, coldStartMs: hook.coldStartMs,
     connected: connectionState === 'connected', connectionState, reconnects, lastEventAt, sessionId: state.active?.sessionId, secureContext: window.isSecureContext }),
@@ -173,6 +173,8 @@ const descriptions = {
   invalid_image: 'Choose a PNG, JPEG, WebP, or GIF image.', attachment_too_large: 'Choose an image up to 4 MB.',
   pairing_required: 'Open this page with the pairing link shown by agy-mobile.', invalid_option: 'This approval option is no longer valid.',
   desktop_busy: 'Desktop is actively writing; switched to read-only follow mode.', turn_busy: 'Wait for the current response to finish.',
+  invalid_subscription: 'The gateway could not register this push subscription.',
+  push_test_rate_limited: 'Wait a moment before sending another test notification.',
   gateway_error: 'Gateway request failed. Refresh or run agy-mobile doctor.', permission_expired: 'This permission request has expired.',
 };
 function report(err) { notify(descriptions[err.message] || err.message); }
@@ -569,25 +571,83 @@ $('dismiss').onclick = () => history.back();
 $('menu').onclick = () => sheet('Session Menu', '<button class="row new">New Session</button><button class="row" id="reload">Refresh</button><button class="row" id="notifications">Notifications</button>' +
   '<a class="row" rel="noreferrer" target="_blank" href="' + escapeHtml(state.fallbackUrl || 'https://antigravity.google.com/') + '">Official Remote Control ↗</a>', 'menu');
 
-async function notifications() {
-  let status;
-  if (!window.isSecureContext) status = 'Open this app over HTTPS to use notifications.';
-  else if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) status = 'This browser does not support push notifications here.';
-  else if (Notification.permission === 'denied') status = 'Notifications are blocked in your browser settings.';
-  else if (!state.pushEnabled) status = 'This browser supports notifications. Push is not enabled on this gateway.';
-  else {
-    if (await Notification.requestPermission() !== 'granted') status = 'Notification permission was not granted.';
-    else {
-      const { publicKey } = await api('/api/push/vapid-key');
-      const registration = await navigator.serviceWorker.ready;
-      const subscription = await registration.pushManager.getSubscription() || await registration.pushManager.subscribe({
-        userVisibleOnly: true, applicationServerKey: publicKey,
-      });
-      await api('/api/push/subscribe', subscription.toJSON());
-      status = 'Notifications are enabled.';
-    }
+let notificationSettings;
+async function notifications(message = '') {
+  notificationSettings = null;
+  const open = (status, buttons = '') => sheet('Notifications', empty(escapeHtml(status)) + buttons, 'notifications');
+  if (!state.pushEnabled) {
+    open('Push notifications require the Go gateway. Start it with --tsnet or use an HTTPS reverse proxy.');
+    return;
   }
-  sheet('Notifications', empty(status), 'notifications');
+  if (!window.isSecureContext) {
+    open('Open the gateway over HTTPS. Start it with --tsnet or use an HTTPS reverse proxy.');
+    return;
+  }
+  if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+    open('This browser does not offer Web Push here. On iPhone or iPad, add the app to your Home Screen and open it from there.');
+    return;
+  }
+  open('Loading notification settings…');
+  const request = sheetGeneration;
+  try {
+    const [registration, { publicKey }] = await Promise.all([
+      navigator.serviceWorker.getRegistration(), api('/api/push/vapid-key'),
+    ]);
+    if (request !== sheetGeneration) return;
+    if (!registration?.active) {
+      open('The service worker is still starting. Open Notifications again in a moment.');
+      return;
+    }
+    const subscription = await registration.pushManager.getSubscription();
+    if (request !== sheetGeneration) return;
+    const key = Uint8Array.from(atob(publicKey.replace(/-/g, '+').replace(/_/g, '/')), byte => byte.charCodeAt(0));
+    const boundKey = new Uint8Array(subscription?.options?.applicationServerKey || []);
+    const enabled = subscription && boundKey.length === key.length && key.every((byte, i) => boundKey[i] === byte);
+    notificationSettings = { registration, key, subscription };
+    if (enabled) {
+      open(message || 'Notifications are enabled on this device.',
+        '<button class="row" id="pushTest">Send Test Notification</button><button class="row" id="pushDisable">Disable Notifications</button>');
+    } else if (Notification.permission === 'denied') {
+      open('Notifications are blocked in your browser settings.');
+    } else {
+      open(message || 'Get alerts for finished responses and tool approvals.',
+        '<button class="row" id="pushEnable">Enable Notifications</button>');
+    }
+  } catch (err) {
+    if (request === sheetGeneration) open(descriptions[err.message] || err.message);
+  }
+}
+
+async function updateNotifications(action, button) {
+  if (!notificationSettings) return;
+  const { registration, key, subscription } = notificationSettings;
+  const request = sheetGeneration;
+  const buttons = [...button.parentElement.querySelectorAll('button')];
+  for (const control of buttons) control.disabled = true;
+  let status;
+  try {
+    if (action === 'pushEnable') {
+      const permission = await Notification.requestPermission();
+      if (permission === 'granted') {
+        if (subscription) {
+          await api('/api/push/unsubscribe', { endpoint: subscription.endpoint });
+          await subscription.unsubscribe();
+        }
+        const next = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+        try { await api('/api/push/subscribe', next.toJSON()); }
+        catch (err) { await next.unsubscribe(); throw err; }
+      } else status = 'Notification permission was not granted.';
+    } else if (action === 'pushTest') {
+      await api('/api/push/subscribe', subscription.toJSON());
+      const { queued } = await api('/api/push/test', { endpoint: subscription.endpoint });
+      status = queued ? 'Test notification queued.' : 'No notification was queued. Try again in a moment.';
+    } else {
+      await api('/api/push/unsubscribe', { endpoint: subscription.endpoint });
+      await subscription.unsubscribe();
+      status = 'Notifications are disabled on this device.';
+    }
+  } catch (err) { status = descriptions[err.message] || err.message; }
+  if (sheetGeneration === request) await notifications(status);
 }
 
 function choices(option) { return (option.options || []).flatMap(o => o.options || [o]); }
@@ -641,6 +701,7 @@ document.addEventListener('click', async event => {
       const row = await api('/api/sessions', state.active ? { cwd: state.active.cwd } : {});
       await refresh(row.sessionId); setTab('chat');
     } else if (b.id === 'notifications') await notifications();
+    else if (['pushEnable', 'pushTest', 'pushDisable'].includes(b.id)) await updateNotifications(b.id, b);
     else if (b.id === 'reload') { history.back(); await refresh(state.active?.sessionId, true); }
     else if (b.dataset.perm) { b.disabled = true; await api('/api/permission/' + b.dataset.perm, { optionId: b.dataset.option }); }
     else if (b.classList.contains('copy')) { await copy(b.nextElementSibling.textContent); b.textContent = 'Copied'; }
@@ -738,4 +799,6 @@ history.replaceState({ tab: 'chat' }, '');
 showTab('chat');
 let lastSession;
 try { lastSession = localStorage.getItem('agy-session'); } catch {}
+const linkedSession = new URLSearchParams(window.location.search).get('session');
+if (linkedSession && /^[a-zA-Z0-9_-]+$/.test(linkedSession)) lastSession = linkedSession;
 recoverSnapshot();
